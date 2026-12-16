@@ -1,7 +1,7 @@
 {
   "versionCode": 26,
   "versionName": "1.8.9",
-  "apkUrl": "https://example.com/水印相机_v1.8.9_debug.apk",
-  "notes": "示例版本清单。发布新版本时：把 apkUrl 换成新版 APK 的直链，versionCode 填新版本号，notes 写更新说明，然后把本文件上传到 apkUrl 同目录的可访问地址，并把该地址填进 App 的「水印设置 → 关于 → 更新地址」。",
+  "apkUrl": "https://raw.githubusercontent.com/915964222/Camera/master/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.8.9_debug.apk",
+  "notes": "v1.8.9：新增 App 在线升级（检查新版本→提示→下载→安装）；此前含定位修复、高德门牌级详细地址、联网自动校时。",
   "size": 4362727
 }
