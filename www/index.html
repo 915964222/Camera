@@ -240,6 +240,7 @@
     background: linear-gradient(160deg, #fff, #e8ecf2);
     transition: all .18s;
   }
+  body.video-mode .shutter i { background: linear-gradient(160deg, #ff6b63, #e60012); }
   .shutter.rec i { background: var(--brand); transform: scale(.72); border-radius: 14px; }
   .tabs {
     display: flex; justify-content: space-around; align-items: center;
@@ -969,13 +970,13 @@
     <video id="view" playsinline muted></video>
     <canvas id="canvas"></canvas>
 
-    <!-- 视频模式引导：未导入视频时常驻显示 -->
+    <!-- 视频模式引导：摄像头不可用或导入失败时兜底显示 -->
     <div class="videoguide" id="videoguide">
       <div class="vgicon"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="13" height="14" rx="2.5"/><path d="M16 10l5-3v10l-5-3z"/></svg></div>
-      <h3>给视频加实时水印</h3>
-      <p>先从相册选一段视频，App 会逐帧叠加时间、地点等水印，再用红色按钮录制成片。</p>
+      <h3>拍摄水印视频</h3>
+      <p>点红色按钮直接用摄像头录制带水印的视频；也可以从相册选一段已有视频，逐帧叠加水印后重新导出。</p>
       <button class="vgbtn" id="vgPick"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 16l5-5 4 4 3-3 6 6"/></svg>选视频</button>
-      <div class="vghint">导入后可随时点快门开始 / 停止录制</div>
+      <div class="vghint">录制中再次点击红色按钮停止，成片自动保存</div>
     </div>
 
     <!-- 取景器内的对焦框 -->
@@ -1912,6 +1913,9 @@
   let mode = 'photo';
   let videoEl = null, videoRAF = null, recorder = null, recChunks = [], recTimer = null, recStart = 0;
   let recSink = false, recChain = Promise.resolve();   // 分片直写原生，避免几十 MB 一次性过桥
+  // 摄像头直拍视频：录制画布逐帧合成「画面 + 水印」，再交给 MediaRecorder
+  let recLive = false, recStarting = false, recCanvas = null, recCtx = null, recRAF = null, recOutStream = null;
+  let micStream = null, micPromise = null;             // 录音（无权限时降级为无声视频）
   // 照片编辑参数
   const editState = { filter: 'none', bright: 0, contrast: 0, satur: 0, rotate: 0, flip: false };
 
@@ -3205,7 +3209,10 @@
 
   // 出图交付：本机网盘永远留一份（未登录也能用），登录且配置好才同时进云端
   function deliver(dataUrl, name, mime) {
-    const b64 = dataUrl.substring(dataUrl.indexOf(',') + 1);
+    // 视频的 MIME 可能带编码参数（video/mp4;codecs=avc1...,mp4a...），里面本身有逗号，
+    // 不能按第一个逗号切，否则 base64 头部会被拼进 codec 名字，落盘视频直接损坏
+    const bi = dataUrl.indexOf(';base64,');
+    const b64 = bi >= 0 ? dataUrl.substring(bi + 8) : dataUrl.substring(dataUrl.indexOf(',') + 1);
     const canCloud = !!(window.NativeCloud && cloudReady() && session.ok);
     let queued = false;
     if (canCloud) {
@@ -4150,13 +4157,15 @@
   }
 
   function preview() {
-    if (mode === 'video') return;
+    // 视频模式只有在播放「导入的视频」时走自己的合成循环；
+    // 摄像头直拍时和照片模式共用实时取景（视频原生显示 + 水印叠层）
+    if (mode === 'video' && videoEl) return;
     if (!source || (source.readyState !== undefined && source.readyState < 2)) return;
     measureCanvas(false);
     const cw = viewW, ch = viewH;
     if (!cw || !ch) return;
     if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; invalidateWatermark(); }
-    const editing = editState.filter !== 'none' || editState.bright || editState.contrast || editState.satur || editState.rotate || editState.flip;
+    const editing = mode !== 'video' && (editState.filter !== 'none' || editState.bright || editState.contrast || editState.satur || editState.rotate || editState.flip);
     const canDirect = !editing && source === video && !!stream;
     if (canDirect !== directMode) {
       directMode = canDirect;
@@ -4316,7 +4325,11 @@
 
   async function startCamera(forceNew) {
     if (camBusy) return;
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('当前环境不支持摄像头'); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      toast('当前环境不支持摄像头');
+      if (mode === 'video' && !videoEl) $('videoguide').classList.add('show');
+      return;
+    }
     // 已有可用流，直接复用，避免重复初始化打断播放；切换镜头时传 true 强制重开
     if (!forceNew && stream && stream.getVideoTracks().length && video.videoWidth) {
       source = video;
@@ -4375,6 +4388,7 @@
                   : name === 'OverconstrainedError' ? '相机不支持所选参数'
                   : (lastErr && lastErr.message) || '请重试';
         toast('摄像头开启失败：' + hint);
+        if (mode === 'video' && !videoEl) $('videoguide').classList.add('show');
         return;
       }
       // 先出画面再谈画质：分辨率协商放后台跑，切镜头不再干等它完成
@@ -4384,6 +4398,7 @@
       video.muted = true;
       video.style.display = 'block';
       source = video;
+      if (mode === 'video' && !videoEl) $('videoguide').classList.remove('show');
       await video.play();
       if (t && t.applyConstraints) {
         try { t.applyConstraints({ width: { ideal: 1920 }, height: { ideal: 1080 } }).catch(() => {}); } catch (e) {}
@@ -4409,7 +4424,10 @@
       }
       applyPreviewMirror();
       applyZoom();   // 变焦协商不阻塞收尾；zoomSeq 序号已防连切竞态
-    } catch (e) { toast('画面启动失败：' + (e.message || e.name)); }
+    } catch (e) {
+      toast('画面启动失败：' + (e.message || e.name));
+      if (mode === 'video' && !videoEl) $('videoguide').classList.add('show');
+    }
     finally { camBusy = false; }
   }
 
@@ -5050,8 +5068,8 @@
   }
 
   function openVideo(file) {
-    if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
-    zoomNative = false;
+    stopCam();                 // 释放摄像头，导入视频走独立播放链路
+    video.style.display = 'none';
     stopVideoLoop();
     if (videoEl) { videoEl.pause(); URL.revokeObjectURL(videoEl.src); }
     videoEl = document.createElement('video');
@@ -5092,35 +5110,24 @@
     return '';
   }
 
-  function startRecord() {
-    if (!videoEl || !window.__vCanvas) { toast('请先导入视频'); return; }
-    if (!window.MediaRecorder) { toast('当前环境不支持录像导出'); return; }
-    const off = window.__vCanvas;
-    const vStream = off.captureStream(30);
-    try {
-      const ac = new AudioContext();
-      const src = ac.createMediaElementSource(videoEl);
-      const dest = ac.createMediaStreamDestination();
-      src.connect(dest); src.connect(ac.destination);
-      dest.stream.getAudioTracks().forEach(t => vStream.addTrack(t));
-    } catch (e) { /* 无音轨则静音导出 */ }
-
-    const mime = pickMime();
-    const ext = mime.indexOf('mp4') !== -1 ? 'mp4' : 'webm';
+  function videoStampName(ext) {
     const d = currentTime();   // 视频文件名同样跟随校时，别绕过网络校正
-    const vname = 'ZW_VIDEO_' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '_' +
+    return 'ZW_VIDEO_' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '_' +
       pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + '.' + ext;
+  }
 
+  // 公共录像器：分片收集 / 云端直写 + 计时条（摄像头直拍与导入视频共用）
+  function beginRecorder(outStream, mime, vname, onDone, startMsg) {
     // 登录且云端就绪时走分片直写：每秒一片落盘，内存里始终只有一片
     recSink = false;
-    if (window.NativeCloud && cloudReady() && session.ok) {
+    if (window.NativeCloud && cloudReady() && session.ok && window.NativeCloud.recStart) {
       try { window.NativeCloud.recStart(vname, mime || 'video/mp4'); recSink = true; }
       catch (e) { recSink = false; }
     }
     recChunks = [];
     recChain = Promise.resolve();
 
-    recorder = new MediaRecorder(vStream, mime ? { mimeType: mime, videoBitsPerSecond: 4000000 } : undefined);
+    recorder = new MediaRecorder(outStream, mime ? { mimeType: mime, videoBitsPerSecond: 4000000 } : undefined);
     recorder.ondataavailable = e => {
       if (!e.data || !e.data.size) return;
       if (!recSink) { recChunks.push(e.data); return; }
@@ -5140,6 +5147,7 @@
       }));
     };
     recorder.onstop = () => {
+      if (onDone) { try { onDone(); } catch (e) { } }
       if (recSink) {
         recChain.then(() => {
           try { window.NativeCloud.recFinish(); } catch (e) { toast('提交失败：' + (e.message || e)); }
@@ -5147,23 +5155,140 @@
         });
         return;
       }
-      const type = (recChunks[0] && recChunks[0].type) || 'video/webm';
+      const type = (recChunks[0] && recChunks[0].type) || mime || 'video/webm';
       saveVideo(new Blob(recChunks, { type }), vname);
     };
     recorder.start(1000);
     $('btnShot').classList.add('rec');
     $('recbar').classList.add('show');
+    $('rectime').textContent = '00:00';
     recStart = Date.now();
+    clearInterval(recTimer);
     recTimer = setInterval(() => {
       const sec = Math.floor((Date.now() - recStart) / 1000);
       $('rectime').textContent = pad(Math.floor(sec / 60)) + ':' + pad(sec % 60);
     }, 500);
-    toast(recSink ? '开始录制（边录边上传）' : '开始录制');
+    if (!startMsg) startMsg = recSink ? '开始录制（边录边上传）' : '开始录制';
+    if (startMsg) toast(startMsg);
+  }
+
+  // 麦克风：只申请一次，失败则降级无声录制
+  function ensureMic() {
+    if (micStream) return Promise.resolve(micStream);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.resolve(null);
+    if (!micPromise) {
+      micPromise = navigator.mediaDevices.getUserMedia({ audio: true })
+        .then(s => { micStream = s; return s; })
+        .catch(() => null);
+    }
+    return micPromise;
+  }
+  function releaseMic() {
+    if (micStream) { try { micStream.getTracks().forEach(t => t.stop()); } catch (e) { } }
+    micStream = null; micPromise = null;
+  }
+  function stopLiveGraphics() {
+    recLive = false;
+    if (recRAF) { cancelAnimationFrame(recRAF); recRAF = null; }
+    if (recOutStream) {
+      // 只停画布的视频轨；麦克风轨保留复用，切回照片模式时再统一释放
+      try { recOutStream.getVideoTracks().forEach(t => t.stop()); } catch (e) { }
+      recOutStream = null;
+    }
+  }
+
+  // 摄像头直拍：逐帧把「镜头画面 + 实时滤镜/美颜 + 水印」合成进录制画布
+  async function startLiveRecord() {
+    if (!window.MediaRecorder) { toast('当前环境不支持录像'); return; }
+    if (!stream || source !== video || !video.videoWidth) { toast('摄像头还没准备好，请稍候'); return; }
+    if (recLive || recStarting || (recorder && recorder.state === 'recording')) return;
+    recStarting = true;   // 等麦克风权限期间拦住连点，避免起两个录像器
+    toast('准备录制…', 700);
+    const mic = await Promise.race([ensureMic(), wait(1200)]);
+    recStarting = false;
+    // 等待权限期间可能已切走模式或停了摄像头
+    if (mode !== 'video' || !stream || source !== video || !video.videoWidth) return;
+    if (recLive || (recorder && recorder.state === 'recording')) return;
+
+    const vw = video.videoWidth, vh = video.videoHeight;
+    const MAX = 1280;   // 录制长边上限：兼顾清晰度与 WebView 编码性能
+    const k = Math.min(1, MAX / Math.max(vw, vh));
+    const rw = Math.max(2, Math.round(vw * k / 2) * 2);
+    const rh = Math.max(2, Math.round(vh * k / 2) * 2);
+    recCanvas = window.__recCanvas || (window.__recCanvas = document.createElement('canvas'));
+    recCanvas.width = rw; recCanvas.height = rh;
+    recCtx = recCanvas.getContext('2d');
+    recLive = true;
+    const paint = (filter, alpha) => {
+      recCtx.save();
+      recCtx.filter = filter || 'none';
+      recCtx.globalAlpha = alpha;
+      recCtx.translate(rw / 2, rh / 2);
+      const z = zoomDraw();
+      recCtx.scale(z, z);
+      if (mirrorActive(video)) recCtx.scale(-1, 1);   // 前置镜像与预览一致
+      recCtx.drawImage(video, -rw / 2, -rh / 2, rw, rh);
+      recCtx.restore();
+    };
+    const drawLive = () => {
+      if (!recLive) return;
+      const css = liveViewCss();
+      const base = css === 'none' ? '' : css;
+      const b = BEAUTY_LEVELS[beautyLevel];
+      if (b && b.blur > 0) {
+        // 与照片成片同款两段式美颜：模糊帧打底，清晰帧按 mix 叠加
+        const blurPx = (b.blur * Math.max(1, rw / 1000)).toFixed(1);
+        paint((base ? base + ' ' : '') + 'blur(' + blurPx + 'px)', 1);
+        paint(base, b.mix);
+      } else {
+        paint(base, 1);
+      }
+      drawMark(recCtx, rw, rh, currentTime());
+      recRAF = requestAnimationFrame(drawLive);
+    };
+    drawLive();   // 先出一帧，captureStream 立刻有画面
+
+    const out = recCanvas.captureStream(30);
+    recOutStream = out;
+    if (mic && mic.getAudioTracks) {
+      mic.getAudioTracks().forEach(t => { if (t.readyState === 'live') out.addTrack(t); });
+    }
+    const mime = pickMime();
+    const ext = mime.indexOf('mp4') !== -1 ? 'mp4' : 'webm';
+    beginRecorder(out, mime, videoStampName(ext), stopLiveGraphics, mic ? '' : '开始录制（无声，未获得麦克风）');
+  }
+
+  // 导入视频：把离屏水印画布重新录制成片
+  function startImportedRecord() {
+    if (!window.__vCanvas) { toast('视频还在加载，请稍候'); return; }
+    if (!window.MediaRecorder) { toast('当前环境不支持录像导出'); return; }
+    const off = window.__vCanvas;
+    const vStream = off.captureStream(30);
+    try {
+      const ac = new AudioContext();
+      const src = ac.createMediaElementSource(videoEl);
+      const dest = ac.createMediaStreamDestination();
+      src.connect(dest); src.connect(ac.destination);
+      dest.stream.getAudioTracks().forEach(t => vStream.addTrack(t));
+    } catch (e) { /* 无音轨则静音导出 */ }
+    const mime = pickMime();
+    const ext = mime.indexOf('mp4') !== -1 ? 'mp4' : 'webm';
+    beginRecorder(vStream, mime, videoStampName(ext));
+  }
+
+  function startRecord() {
+    if (videoEl) { startImportedRecord(); return; }
+    if (mode === 'video') {
+      if (!window.MediaRecorder) { toast('当前环境不支持录像'); return; }
+      startLiveRecord();
+      return;
+    }
+    toast('请先在视频模式录制');
   }
 
   function stopRecord() {
     if (recorder && recorder.state !== 'inactive') recorder.stop();
-    clearInterval(recTimer);
+    clearInterval(recTimer); recTimer = null;
     $('btnShot').classList.remove('rec');
     $('recbar').classList.remove('show');
     toast('录制完成，正在保存');
@@ -6716,24 +6841,32 @@
     if (mode === m) return;
     if (recorder && recorder.state === 'recording') stopRecord();
     mode = m;
+    document.body.classList.toggle('video-mode', m === 'video');
     document.querySelectorAll('.modeswitch button').forEach(x => x.classList.toggle('sel', x.dataset.m === m));
     const videoMode = m === 'video';
     $('albumLabel').textContent = videoMode ? '选视频' : '相册';
     $('fileInput').accept = videoMode ? 'video/*' : 'image/*';
-    if (videoMode) $('funcSheet').classList.remove('open');
     if (videoMode) {
-      if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
-      zoomNative = false;
-      source = null;
-      video.style.display = 'none';
-      stopVideoLoop();
-      // 常驻引导卡：没导入视频就一直显示，用户不会对着黑屏发愣
-      $('videoguide').classList.toggle('show', !videoEl);
-    } else {
+      $('funcSheet').classList.remove('open');
       stopVideoLoop();
       $('videoguide').classList.remove('show');
-      if (videoEl) { videoEl.pause(); videoEl = null; }
-      if (!source) startCamera();
+      if (videoEl) {
+        // 兜底：已有导入视频时保持其播放
+        $('videoguide').classList.remove('show');
+      } else {
+        // 摄像头直拍：保留/打开相机流，取景与照片模式共用实时直通预览
+        source = video;
+        video.style.display = 'block';
+        applyPreviewMirror();
+        startCamera();   // 已有流会直接复用，不会重新开摄像头
+      }
+    } else {
+      stopVideoLoop();
+      stopLiveGraphics();
+      releaseMic();
+      $('videoguide').classList.remove('show');
+      if (videoEl) { videoEl.pause(); videoEl = null; source = null; }
+      if (!source || !stream) startCamera();
     }
   }
   $('btnAlbum').onclick = () => (mode === 'video' ? $('videoInput') : $('fileInput')).click();
@@ -6837,6 +6970,9 @@
     get upInfo() { return upInfo; },
     get mode() { return mode; },
     get videoReady() { return !!(videoEl && window.__vCanvas && videoEl.videoWidth > 0); },
+    get camReady() { return !!(stream && source === video && video.videoWidth > 0); },
+    get recLive() { return recLive; },
+    get recSize() { return recCanvas ? recCanvas.width + 'x' + recCanvas.height : ''; },
     get recState() { return recorder ? recorder.state : 'none'; },
     get recChunks() { return recChunks.length; },
     shotBaseName,
