@@ -3942,19 +3942,82 @@
   }
 
   // ===== 实时美颜 / 滤镜 / 闪光灯 =====
-  // 美颜等级 0~3（关 → 轻度 → 中度 → 强）。真磨皮 = 两段式绘制：
-  // 先画一层 blur 模糊帧，再按 mix 透明度叠一层清晰帧 —— 糊的是皮肤纹理，
-  // 轮廓还留着清晰层撑着，比单层 blur（整张脸糊掉且看不出效果）像样得多
-  // blur 基准值按 ~1000px 宽画布调的，实际绘制时随画布宽度等比放大
+  // 美颜等级 0~3（关 → 轻度 → 中度 → 重度）。不是整图加模糊，而是：
+  // 1) 肤色识别（YCbCr + RGB 双重判定，带边缘渐隐）只作用在皮肤像素；
+  // 2) 保边磨皮：皮肤区域向低频模糊层混合，五官/发丝/边缘按亮度梯度自动保留；
+  // 3) 肤色向暖白抬升 + 红润（美白气色），配合轻微全局提亮。
+  // 成片走高精度（1024 工作分辨率），视频逐帧走 192 宽肤色蒙版。
+  // radius 基准 ~960px 工作宽度，previewBlur 是 ~420 CSS px 取景宽度的模糊量。
   const BEAUTY_LEVELS = [
-    { name: '关闭', blur: 0, mix: 1, css: 'none' },
-    { name: '轻度', blur: 2.2, mix: .6, css: 'saturate(1.06) brightness(1.04)' },
-    { name: '中度', blur: 3.8, mix: .45, css: 'saturate(1.10) brightness(1.06)' },
-    { name: '重度', blur: 5.8, mix: .3, css: 'saturate(1.16) brightness(1.08)' }
+    { name: '关闭', smooth: 0, radius: 0, lift: 0, rosy: 0, tone: 'none', previewBlur: 0, mix: 1 },
+    { name: '轻度', smooth: .5, radius: 2.6, lift: .07, rosy: .035, tone: 'brightness(1.03) saturate(1.05)', previewBlur: 1.2, mix: .62 },
+    { name: '中度', smooth: .7, radius: 4.0, lift: .11, rosy: .055, tone: 'brightness(1.06) saturate(1.09) contrast(.98)', previewBlur: 2.1, mix: .5 },
+    { name: '重度', smooth: .86, radius: 5.6, lift: .15, rosy: .075, tone: 'brightness(1.09) saturate(1.13) contrast(.96)', previewBlur: 3.0, mix: .38 }
   ];
   let beautyLevel = 0;
   let liveFilter = 'none';        // 实时滤镜（取景器里即时生效）
   let flashMode = 'auto';         // auto / on / off
+
+  // 肤色权重 0~1：YCbCr 暖肤色区间 + RGB 约束，边缘渐隐避免硬边色块
+  function skinWeightOf(r, g, b) {
+    if (r < 55 || r <= g || r <= b || (r - b) < 10) return 0;
+    const y = r * .299 + g * .587 + b * .114;
+    if (y < 45) return 0;
+    const cb = 128 - .168736 * r - .331264 * g + .5 * b;
+    const cr = 128 + .5 * r - .418688 * g - .081312 * b;
+    const crW = Math.min(1, Math.max(0, Math.min(cr - 130, 180 - cr) / 12));
+    const cbW = Math.min(1, Math.max(0, Math.min(cb - 70, 135 - cb) / 10));
+    const yW = Math.min(1, (y - 45) / 25);
+    return crW * cbW * yW;
+  }
+
+  // 成片级美颜：肤色区保边磨皮 + 美白红润，结果叠加回原画布（保留非皮肤与五官边缘）
+  function beautifyCanvas(cv, w, h) {
+    const B = BEAUTY_LEVELS[beautyLevel];
+    if (!B || !B.smooth) return cv;
+    const work = 1024;                        // 磨皮是低频操作，1024 工作分辨率足够且快
+    const k = Math.min(1, work / Math.max(w, h));
+    const pw = Math.max(2, Math.round(w * k)), ph = Math.max(2, Math.round(h * k));
+    const small = document.createElement('canvas'); small.width = pw; small.height = ph;
+    const sc = small.getContext('2d', { willReadFrequently: true });
+    sc.drawImage(cv, 0, 0, pw, ph);
+    const blurC = document.createElement('canvas'); blurC.width = pw; blurC.height = ph;
+    const bc = blurC.getContext('2d');
+    const rad = Math.max(.8, B.radius * pw / 960);
+    bc.filter = 'blur(' + rad.toFixed(1) + 'px)';
+    bc.drawImage(small, 0, 0);
+    bc.filter = 'none';
+    const orig = sc.getImageData(0, 0, pw, ph);
+    const soft = bc.getImageData(0, 0, pw, ph);
+    const od = orig.data, sd = soft.data;
+    const lift = B.lift, rosy = B.rosy, strength = B.smooth;
+    for (let i = 0; i < od.length; i += 4) {
+      const r = od[i], g = od[i + 1], b = od[i + 2];
+      const wgt = skinWeightOf(r, g, b);
+      if (wgt <= .01) { od[i + 3] = 0; continue; }
+      // 与模糊层的亮度差：小差异=皮肤纹理/毛孔（磨掉），大差异=五官/发丝边缘（保留）
+      const sr = sd[i], sg = sd[i + 1], sb = sd[i + 2];
+      let edge = Math.abs((r * .299 + g * .587 + b * .114) - (sr * .299 + sg * .587 + sb * .114));
+      const keep = edge <= 6 ? 0 : Math.min(1, (edge - 6) / 22);
+      const a = strength * wgt * (1 - keep);
+      if (a <= .01) { od[i + 3] = 0; continue; }
+      const t = lift * wgt, rr = rosy * wgt;
+      // 美白红润：整体向亮部抬升，同时 R 多抬、G/B 略压，肤色白里透红而不是发灰
+      od[i] = sr + (255 - sr) * (t * 1.1) + 255 * rr * .35;
+      od[i + 1] = sg + (255 - sg) * (t * .82) - 255 * rr * .12;
+      od[i + 2] = sb + (255 - sb) * (t * .58) - 255 * rr * .05;
+      od[i + 3] = Math.round(a * 255);
+    }
+    sc.putImageData(orig, 0, 0);
+    const oc = cv.getContext('2d');
+    oc.save();
+    oc.imageSmoothingEnabled = true;
+    oc.imageSmoothingQuality = 'high';
+    oc.drawImage(small, 0, 0, pw, ph, 0, 0, w, h);
+    oc.restore();
+    window.__beautyFrames = (window.__beautyFrames || 0) + 1;
+    return cv;
+  }
 
   // 实时滤镜（取景器用，独立于照片编辑的滤镜）
   // 冷色只敢小角度 hue-rotate：CSS 的 hue-rotate 是矩阵近似，大角度会严重跑色（蓝天变棕、绿变粉）
@@ -3968,11 +4031,11 @@
     { id: 'ldark', name: '暗调', css: 'brightness(.88) contrast(1.2) saturate(1.05)', sw: 'linear-gradient(135deg,#4a5568,#1c2330)' }
   ];
 
-  // 取景器实时生效的 CSS（美颜 + 滤镜合并）
+  // 取景器实时生效的 CSS（美颜调色 + 滤镜合并；磨皮在成片/视频里按肤色单独处理）
   function liveViewCss() {
     const parts = [];
     const b = BEAUTY_LEVELS[beautyLevel];
-    if (b && b.css !== 'none') parts.push(b.css);
+    if (b && b.tone !== 'none') parts.push(b.tone);
     const f = LIVE_FILTERS.find(x => x.id === liveFilter);
     if (f && f.css !== 'none') parts.push(f.css);
     return parts.length ? parts.join(' ') : 'none';
@@ -4120,10 +4183,10 @@
     // 与取景器保持同一倍率：编辑/滤镜预览与最终成片都不能绕过变焦
     const z = zoomDraw();
     const w = rw * s * z, h = rh * s * z;
-    // 美颜两段式与取景器/出图同款：模糊帧打底，清晰帧按 mix 叠加
+    // 预览态用两段式柔化近似美颜；成片会走 beautifyCanvas 的肤色保边磨皮
     const b = BEAUTY_LEVELS[beautyLevel];
-    if (b && b.blur > 0) {
-      const blurPx = (b.blur * Math.max(1, dw / 1000)).toFixed(1);
+    if (b && b.previewBlur > 0) {
+      const blurPx = (b.previewBlur * Math.max(.6, dw / 420)).toFixed(1);
       oc.filter = oc.filter === 'none' ? ('blur(' + blurPx + 'px)') : (oc.filter + ' blur(' + blurPx + 'px)');
       oc.drawImage(src, -w / 2, -h / 2, w, h);
       oc.filter = oc.filter.replace(/ blur\([^)]*\)$/, '');
@@ -4156,8 +4219,8 @@
     const tf = (mir ? 'scaleX(-1)' : '') + (z > 1 ? (mir ? ' ' : '') + 'scale(' + z + ')' : '');
     const css = liveViewCss();
     const b = BEAUTY_LEVELS[beautyLevel];
-    // 取景美颜用单层 CSS blur（GPU 合成，够顺滑）；成片仍走两段式保质感
-    const fx = (b && b.blur > 0) ? (css === 'none' ? '' : css + ' ') + 'blur(' + (b.blur * 0.42).toFixed(1) + 'px)' : css;
+    // 取景美颜：调色 + 柔焦（GPU 合成够顺滑，切换档位肉眼可见）；成片再上真正的肤色保边磨皮
+    const fx = (b && b.previewBlur > 0) ? (css === 'none' ? '' : css + ' ') + 'blur(' + b.previewBlur.toFixed(1) + 'px)' : css;
     const key = tf + '|' + fx;
     if (key !== directStyleKey) {
       directStyleKey = key;
@@ -5245,18 +5308,55 @@
       recCtx.drawImage(video, -rw / 2, -rh / 2, rw, rh);
       recCtx.restore();
     };
+    // 视频美颜：每帧用低分辨率肤色蒙版，只磨皮肤并保留五官边缘（避免整帧糊掉）
+    const tmpCv = document.createElement('canvas'); tmpCv.width = rw; tmpCv.height = rh;
+    const tmpCtx = tmpCv.getContext('2d');
+    const maskW = 192, maskH = Math.max(2, Math.round(maskW * rh / rw / 2) * 2);
+    const maskCv = document.createElement('canvas'); maskCv.width = maskW; maskCv.height = maskH;
+    const maskCtx = maskCv.getContext('2d', { willReadFrequently: true });
+    const lumBuf = new Float32Array(maskW * maskH);
     const drawLive = () => {
       if (!recLive) return;
       const css = liveViewCss();
       const base = css === 'none' ? '' : css;
       const b = BEAUTY_LEVELS[beautyLevel];
-      if (b && b.blur > 0) {
-        // 与照片成片同款两段式美颜：模糊帧打底，清晰帧按 mix 叠加
-        const blurPx = (b.blur * Math.max(1, rw / 1000)).toFixed(1);
-        paint((base ? base + ' ' : '') + 'blur(' + blurPx + 'px)', 1);
-        paint(base, b.mix);
-      } else {
-        paint(base, 1);
+      paint(base, 1);
+      if (b && b.smooth > 0) {
+        // 1) 模糊层：只对当前帧做低通
+        tmpCtx.clearRect(0, 0, rw, rh);
+        tmpCtx.filter = 'blur(' + (b.previewBlur * rw / 420).toFixed(1) + 'px)';
+        tmpCtx.drawImage(recCanvas, 0, 0);
+        tmpCtx.filter = 'none';
+        // 2) 低分辨率肤色/边缘蒙版
+        maskCtx.drawImage(recCanvas, 0, 0, maskW, maskH);
+        const mi = maskCtx.getImageData(0, 0, maskW, maskH);
+        const md = mi.data;
+        for (let i = 0, p = 0; i < md.length; i += 4, p++) lumBuf[p] = md[i] * .299 + md[i + 1] * .587 + md[i + 2] * .114;
+        for (let y = 0; y < maskH; y++) {
+          for (let x = 0; x < maskW; x++) {
+            const p = y * maskW + x, i = p * 4;
+            const wgt = skinWeightOf(md[i], md[i + 1], md[i + 2]);
+            let a = 0;
+            if (wgt > 0) {
+              const gx = x > 0 && x < maskW - 1 ? Math.abs(lumBuf[p + 1] - lumBuf[p - 1]) : 0;
+              const gy = y > 0 && y < maskH - 1 ? Math.abs(lumBuf[p + maskW] - lumBuf[p - maskW]) : 0;
+              const edge = gx > gy ? gx : gy;
+              const keep = edge <= 8 ? 0 : Math.min(1, (edge - 8) / 22);   // 五官/发丝边缘保留
+              a = b.smooth * wgt * (1 - keep);
+            }
+            md[i] = md[i + 1] = md[i + 2] = 255;
+            md[i + 3] = Math.round(a * 255);
+          }
+        }
+        maskCtx.putImageData(mi, 0, 0);
+        // 3) 模糊层只保留蒙版区域，再叠到成片帧上
+        tmpCtx.globalCompositeOperation = 'destination-in';
+        tmpCtx.drawImage(maskCv, 0, 0, rw, rh);
+        tmpCtx.globalCompositeOperation = 'source-atop';
+        tmpCtx.fillStyle = 'rgba(255,226,210,' + (b.lift * 1.05).toFixed(3) + ')';
+        tmpCtx.fillRect(0, 0, rw, rh);
+        tmpCtx.globalCompositeOperation = 'source-over';
+        recCtx.drawImage(tmpCv, 0, 0);
       }
       drawMark(recCtx, rw, rh, currentTime());
       recRAF = requestAnimationFrame(drawLive);
@@ -5405,42 +5505,14 @@
     if (editing) {
       drawEdited(source, off, sw, sh, ow, oh);
     } else {
-      // 实时滤镜与美颜作用在出图上（与取景器所见一致）
-      // 美颜同样两段式：blur 基准按 ~1000px 画布调的，全尺寸出图要等比放大
+      // 实时滤镜与美颜调色作用在出图上；磨皮美白随后按肤色区域单独处理
       const liveCss = liveViewCss();
-      const b = BEAUTY_LEVELS[beautyLevel];
-      const colorCss = liveCss === 'none' ? '' : liveCss + ' ';
-      if (b && b.blur > 0) {
-        // 模糊层降采样：blur 是逐像素卷积，成本随像素数线性涨。
-        // 全尺寸 1080p/4K 在 WebView 上一张要好几百毫秒；半分辨率不到四分之一，
-        // 放大后视觉半径不变（磨皮糊的是皮肤纹理，看不出细节损失）。
-        const scale = Math.min(1, 960 / Math.max(ow, oh));
-        if (scale < 1) {
-          const bw = Math.max(1, Math.round(ow * scale)), bh = Math.max(1, Math.round(oh * scale));
-          const blurCv = document.createElement('canvas');
-          blurCv.width = bw; blurCv.height = bh;
-          const bc = blurCv.getContext('2d');
-          bc.filter = colorCss + 'blur(' + (b.blur * Math.max(1, bw / 1000)).toFixed(1) + 'px)';
-          drawRawZoom(bc, source, sw, sh, bw, bh);
-          bc.filter = 'none';
-          oc.drawImage(blurCv, 0, 0, ow, oh);
-          oc.globalAlpha = b.mix;
-          drawRawZoom(oc, source, sw, sh, ow, oh);
-          oc.globalAlpha = 1;
-        } else {
-          oc.filter = colorCss + 'blur(' + (b.blur * Math.max(1, ow / 1000)).toFixed(1) + 'px)';
-          drawRawZoom(oc, source, sw, sh, ow, oh);
-          oc.filter = colorCss || 'none';
-          oc.globalAlpha = b.mix;
-          drawRawZoom(oc, source, sw, sh, ow, oh);
-          oc.globalAlpha = 1;
-        }
-      } else {
-        if (liveCss !== 'none') oc.filter = liveCss;
-        drawRawZoom(oc, source, sw, sh, ow, oh);
-      }
+      if (liveCss !== 'none') oc.filter = liveCss;
+      drawRawZoom(oc, source, sw, sh, ow, oh);
       oc.filter = 'none';
     }
+    // 真美颜：肤色识别 + 保边磨皮 + 美白红润（在水印和防伪指纹之前做）
+    beautifyCanvas(off, ow, oh);
     const d = shotAt;
     // 防伪指纹：先基于「未加水印的画面 + 水印文本」算 SHA-256，
     // 再把指纹写进水印并画二维码 —— 顺序不能反，否则摘要会包含水印自身
@@ -6215,7 +6287,7 @@
       beautyLevel = Number(b.dataset.b);
       document.querySelectorAll('#beautySeg button').forEach(x => x.classList.toggle('sel', x === b));
       applyLiveView();
-      toast('美颜：' + BEAUTY_LEVELS[beautyLevel].name);
+      toast(beautyLevel ? '美颜：' + BEAUTY_LEVELS[beautyLevel].name + '（磨皮+美白）' : '美颜已关闭');
     };
   });
   // 变焦分段
@@ -6984,6 +7056,10 @@
     get wmPaints() { return window.__wmPaints || 0; },
     get lastShotMs() { return window.__lastShotMs || 0; },
     get directMode() { return directMode; },
+    get beautyLevel() { return beautyLevel; }, set beautyLevel(v) { beautyLevel = Number(v) || 0; },
+    get beautyInfo() { return BEAUTY_LEVELS[beautyLevel]; },
+    get beautyFrames() { return window.__beautyFrames || 0; },
+    beautifyCanvas: (cv, w, h) => beautifyCanvas(cv, w, h),
     get appVerCode() { return appVerCode; }, get appVerName() { return appVerName; },
     get upInfo() { return upInfo; },
     get mode() { return mode; },
