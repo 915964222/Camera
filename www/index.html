@@ -3372,6 +3372,14 @@
   const fullLogoImg = new Image();
   fullLogoImg.onload = () => invalidateWatermark();
   fullLogoImg.src = 'assets/unicom_logo_full.png';
+  // 完整横版 LOGO（红结 + 中国联通 + China unicom）：亮底深字版 / 深色卡片白字版
+  const brandLogoImgFull = new Image();
+  brandLogoImgFull.onload = () => invalidateWatermark();
+  brandLogoImgFull.src = 'assets/unicom_logo_h.png';
+  const brandLogoImgLight = new Image();
+  brandLogoImgLight.onload = () => invalidateWatermark();
+  brandLogoImgLight.src = 'assets/unicom_logo_h_light.png';
+  const KNOT_ASPECT = 453 / 309;
   // 用户自定义 logo
   const customLogoImg = new Image();
   let customLogoReady = false;
@@ -3384,6 +3392,20 @@
   function activeLogo() {
     if (customLogoReady && customLogoImg.naturalWidth) return customLogoImg;
     return fullLogoImg.complete && fullLogoImg.naturalWidth ? fullLogoImg : null;
+  }
+  // 水印品牌区取图：自定义优先，否则内置完整横版 LOGO；未加载完返回 null 走红结+文字回退
+  function logoPick(light) {
+    if (customLogoReady && customLogoImg.naturalWidth) return { img: customLogoImg, custom: true };
+    const im = light ? brandLogoImgLight : brandLogoImgFull;
+    if (im && im.complete && im.naturalWidth) return { img: im, custom: false };
+    return null;
+  }
+  // 在 maxW × maxH 的盒子里等比缩放，绝不拉伸、不裁切
+  function fitLogo(img, maxW, maxH) {
+    const ratio = (img.naturalWidth / img.naturalHeight) || 1;
+    let h = Math.max(0, maxH), w = h * ratio;
+    if (w > maxW) { w = Math.max(0, maxW); h = w / ratio; }
+    return { w: w, h: h };
   }
   // 角度转中文方位
   function bearingText(v) {
@@ -3412,15 +3434,32 @@
   function drawSimple(c, cw, ch, d, rows, u, fs) {
     c.save();
     const rowH = fs * 1.62;
-    const brandH = (unicorn && brandText) ? fs * 1.5 : 0;
+    const brandShow = !!(unicorn && brandText);
+    const brandH = brandShow ? fs * 1.5 : 0;
     const tagH = (fields.title && prjTitle) ? u * 2.4 : 0;
     const bh = brandH + rows.length * rowH + u * 0.6;
     // 宽度按最长一行自适应
     c.font = '500 ' + fs + 'px "PingFang SC",sans-serif';
     let textW = 0;
     rows.forEach(r => { textW = Math.max(textW, c.measureText(String(r[0]).replace(/\s/g, '') + '：' + r[1]).width); });
+    // 品牌标识：默认画完整横版 LOGO（白字版），自定义 logo 后跟品牌名；按真实宽高排布，避免裁切/压字
     c.font = '600 ' + Math.round(fs * 1.1) + 'px "PingFang SC",sans-serif';
-    const brandW = brandH ? c.measureText(brandText).width + u * 1.2 : 0;
+    let sLogo = null, brandW = 0, sKnotH = 0, sKnotW = 0;
+    if (brandShow) {
+      const padL = u * 0.6, gap = u * 0.4, padR = u * 0.5;
+      const pick = logoPick(true);
+      if (pick) {
+        const txtExtra = pick.custom ? gap + c.measureText(brandText).width + padR : padR;
+        const maxLogoW = Math.max(fs * 2, cw - u * 1.6 - padL - txtExtra);
+        const box = fitLogo(pick.img, Math.max(1, Math.min(maxLogoW, (cw - u * 1.6) * 0.55)), brandH * 0.78);
+        sLogo = { img: pick.img, custom: pick.custom, w: box.w, h: box.h };
+        brandW = padL + box.w + txtExtra;
+      } else {
+        sKnotH = Math.min(brandH * 0.85, fs * 1.0);
+        sKnotW = sKnotH * KNOT_ASPECT;
+        brandW = padL + sKnotW + gap + c.measureText(brandText).width + padR;
+      }
+    }
     const bw = Math.min(cw - u * 1.6, Math.max(textW + u * 1.0, brandW));
     const pos = markAnchor(cw, ch, bw, bh + tagH, u * 1.0);
     const bx = pos.bx, by = pos.by;
@@ -3431,12 +3470,19 @@
     if (tagH) drawTitleTag(c, bx, by - tagH, u, u * 1.0);
     // 品牌标识（在卡片内顶部）
     let y = by;
-    if (unicorn && brandText) {
+    if (brandShow) {
       c.textAlign = 'left'; c.textBaseline = 'middle';
       c.font = '600 ' + Math.round(fs * 1.1) + 'px "PingFang SC",sans-serif';
       c.fillStyle = '#fff';
-      drawKnot(c, bx + u * 0.7, y + brandH / 2, fs * 0.62);
-      c.fillText(brandText, bx + u * 1.5, y + brandH / 2);
+      if (sLogo) {
+        const lx = bx + u * 0.6;
+        c.drawImage(sLogo.img, lx, y + (brandH - sLogo.h) / 2, sLogo.w, sLogo.h);
+        if (sLogo.custom) c.fillText(brandText, lx + sLogo.w + u * 0.4, y + brandH / 2);
+      } else {
+        const kw = sKnotW;
+        drawKnot(c, bx + u * 0.6 + kw / 2, y + brandH / 2, sKnotH * 0.62);
+        c.fillText(brandText, bx + u * 0.6 + kw + u * 0.4, y + brandH / 2);
+      }
       y += brandH;
     }
     // 字段行 + 红色竖条
@@ -3487,7 +3533,20 @@
     let textW = 0;
     rows.forEach(t => { textW = Math.max(textW, c.measureText(t).width); });
     c.font = '600 ' + Math.round(bigFs * 1.05) + 'px "PingFang SC",sans-serif';
-    const brandW = unicorn ? Math.max(c.measureText(brandText || '中国联通').width, logoH * 0.86) + logoH * 0.62 : 0;
+    // 品牌区：优先完整横版 LOGO（白字版），按卡片可用宽度等比缩放，绝不裁切
+    const maxInnerW = Math.max(bigFs, (cw - u * 1.6) - padX * 2);
+    let brandMap = null, brandW = 0;
+    if (unicorn) {
+      const pick = logoPick(true);
+      if (pick) {
+        const textW = pick.custom ? (u * 0.45 + c.measureText(brandText || '中国联通').width) : 0;
+        const box = fitLogo(pick.img, Math.max(1, maxInnerW - textW), logoH * 0.72);
+        brandMap = { img: pick.img, custom: pick.custom, w: box.w, h: box.h };
+        brandW = box.w + textW;
+      } else {
+        brandW = Math.min(logoH * 0.78 * (0.5 + 0.56) + c.measureText('中国联通').width, maxInnerW);
+      }
+    }
     const contentW = Math.max(textW + u * 0.7, brandW);
     const bw = Math.min(cw - u * 1.6, contentW + padX * 2);
     const bh = logoH + gap + rows.length * lineH + u * 0.7;
@@ -3502,15 +3561,24 @@
 
     // 标题标签
     if (tagH) drawTitleTag(c, bx, by - tagH, u, u * 1.0);
-    // 顶部品牌区：红结 + 中国联通文字横排（完整 logo 在小尺寸下会挤成一团）
+    // 顶部品牌区：完整 LOGO 居中于 logoH 区域；图片未就绪时回退红结 + 品牌名
     if (unicorn) {
-      const knotH = logoH * 0.78;
-      const knotCx = bx + padX + knotH * 0.5;
-      const knotCy = by + u * 0.35 + logoH * 0.5;
-      drawKnot(c, knotCx, knotCy, knotH * 0.42);
-      c.fillStyle = '#fff'; c.font = '600 ' + Math.round(bigFs * 1.05) + 'px "PingFang SC",sans-serif';
-      c.textAlign = 'left'; c.textBaseline = 'middle';
-      c.fillText('中国联通', knotCx + knotH * 0.56, knotCy);
+      const cy = by + u * 0.35 + logoH * 0.5;
+      if (brandMap) {
+        c.drawImage(brandMap.img, bx + padX, cy - brandMap.h / 2, brandMap.w, brandMap.h);
+        if (brandMap.custom) {
+          c.fillStyle = '#fff'; c.font = '600 ' + Math.round(bigFs * 1.05) + 'px "PingFang SC",sans-serif';
+          c.textAlign = 'left'; c.textBaseline = 'middle';
+          c.fillText(brandText || '中国联通', bx + padX + brandMap.w + u * 0.45, cy);
+        }
+      } else {
+        const kh = Math.min(logoH * 0.78, maxInnerW * 0.35);
+        const kw = kh * KNOT_ASPECT;
+        drawKnot(c, bx + padX + kw / 2, cy, kh * 0.62);
+        c.fillStyle = '#fff'; c.font = '600 ' + Math.round(bigFs * 1.05) + 'px "PingFang SC",sans-serif';
+        c.textAlign = 'left'; c.textBaseline = 'middle';
+        c.fillText('中国联通', bx + padX + kw + u * 0.2, cy);
+      }
     }
     let y = by + logoH + gap;
     // 黄色竖条 + 大字字段
@@ -3550,7 +3618,20 @@
     const brandNameW = c.measureText(brandText).width;
     c.font = '400 ' + Math.round(fs * 0.55) + 'px "PingFang SC",sans-serif';
     const sloganW = brandSlogan ? c.measureText(brandSlogan).width : 0;
-    const logoNeed = unicorn ? u * 2.85 + Math.max(brandNameW, sloganW) + u * 0.7 : 0;
+    // 白底横条：内置完整 LOGO（含红结+中国联通+China unicom）或自定义 logo，按实际宽高算占位
+    const brandPick = unicorn ? logoPick(false) : null;
+    const barPad = u * 0.55;
+    let logoNeed = 0;
+    if (unicorn) {
+      if (brandPick) {
+        const pw = brandPick.img.naturalWidth / brandPick.img.naturalHeight;
+        const lw = logoH * 0.62 * pw;
+        if (brandPick.custom) logoNeed = barPad * 2 + lw + u * 0.6 + Math.max(brandNameW, sloganW);
+        else logoNeed = barPad * 2 + lw + (brandSlogan ? u * 0.8 + sloganW : 0);
+      } else {
+        logoNeed = barPad * 2 + u * 1.8 + Math.max(brandNameW, sloganW) + u * 0.4;
+      }
+    }
     c.font = '600 ' + Math.round(fs * 0.95) + 'px "PingFang SC",sans-serif';
     const promoW = promoTitle ? c.measureText(promoTitle).width : 0;
     const tagH = (fields.title && prjTitle) ? u * 2.4 : 0;
@@ -3574,20 +3655,46 @@
     c.beginPath(); c.roundRect ? c.roundRect(bx, y, bw, logoH, [u*0.4, u*0.4, 0, 0]) : c.rect(bx, y, bw, logoH); c.clip();
     c.fillStyle = 'rgba(255,255,255,.96)'; c.fillRect(bx, y, bw, logoH);
     if (unicorn) {
-      const lg = activeLogo();
-      const lgH = logoH * 0.5;
-      const lgW = lg ? lgH * lg.naturalWidth / lg.naturalHeight : 0;
-      if (lg && lgW <= u * 2.4) {
-        c.drawImage(lg, bx + u * 0.5, y + (logoH - lgH) / 2, lgW, lgH);
+      const cy = y + logoH / 2;
+      const maxRight = bx + bw - barPad;
+      if (brandPick) {
+        const textW = brandPick.custom
+          ? u * 0.6 + Math.max(brandNameW, sloganW)
+          : (brandSlogan ? u * 0.8 + sloganW : 0);
+        const box = fitLogo(brandPick.img, Math.max(1, bw - barPad * 2 - textW), logoH * 0.62);
+        const lx = bx + barPad;
+        c.drawImage(brandPick.img, lx, cy - box.h / 2, box.w, box.h);
+        const tx = lx + box.w + u * 0.6;
+        if (brandPick.custom) {
+          const room = Math.max(0, maxRight - tx);
+          c.fillStyle = '#e60012'; c.textAlign = 'left'; c.textBaseline = 'middle';
+          c.font = '700 ' + Math.round(fs * 1.05) + 'px "PingFang SC",sans-serif';
+          c.fillText(clipText(c, brandText, room), tx, y + logoH * (brandSlogan ? 0.36 : 0.5));
+          if (brandSlogan) {
+            c.fillStyle = '#5a6270'; c.font = '400 ' + Math.round(fs * 0.55) + 'px "PingFang SC",sans-serif';
+            c.fillText(clipText(c, brandSlogan, room), tx, y + logoH * 0.68);
+          }
+        } else if (brandSlogan) {
+          // 内置横版 LOGO 本身已含「中国联通」，右侧只排宣传语，不再重复品牌名
+          const room = Math.max(0, maxRight - tx);
+          c.fillStyle = '#5a6270'; c.textAlign = 'left'; c.textBaseline = 'middle';
+          c.font = '500 ' + Math.round(fs * 0.62) + 'px "PingFang SC",sans-serif';
+          c.fillText(clipText(c, brandSlogan, room), tx, cy);
+        }
       } else {
-        drawKnot(c, bx + u * 1.05, y + logoH * 0.45, u * 0.72);
-      }
-      c.fillStyle = '#e60012'; c.textAlign = 'left'; c.textBaseline = 'middle';
-      c.font = '700 ' + Math.round(fs * 1.05) + 'px "PingFang SC",sans-serif';
-      c.fillText(brandText, bx + u * 2.85, y + logoH * 0.36);
-      if (brandSlogan) {
-        c.fillStyle = '#5a6270'; c.font = '400 ' + Math.round(fs * 0.55) + 'px "PingFang SC",sans-serif';
-        c.fillText(brandSlogan, bx + u * 2.85, y + logoH * 0.68);
+        // 图片未就绪：红结 + 品牌名 + 口号（按真实结宽排布，避免压字）
+        const kh = Math.min(logoH * 0.72, u * 1.4);
+        const kw = kh * KNOT_ASPECT;
+        drawKnot(c, bx + barPad + kw / 2, cy, kh * 0.62);
+        const tx = bx + barPad + kw + u * 0.5;
+        const room = Math.max(0, maxRight - tx);
+        c.fillStyle = '#e60012'; c.textAlign = 'left'; c.textBaseline = 'middle';
+        c.font = '700 ' + Math.round(fs * 1.05) + 'px "PingFang SC",sans-serif';
+        c.fillText(clipText(c, brandText, room), tx, y + logoH * (brandSlogan ? 0.36 : 0.5));
+        if (brandSlogan) {
+          c.fillStyle = '#5a6270'; c.font = '400 ' + Math.round(fs * 0.55) + 'px "PingFang SC",sans-serif';
+          c.fillText(clipText(c, brandSlogan, room), tx, y + logoH * 0.68);
+        }
       }
     }
     c.restore();
@@ -3789,12 +3896,20 @@
     let contentW = 0;
     if (fields.content && content) contentW = c.measureText(labels.content + '：' + content).width;
     const knotH = headH * 0.62;
-    // 用户上传过自定义图标就用图片，没上传才用「红结 + 品牌名」组合
-    const cstLogo = (customLogoReady && customLogoImg.naturalWidth) ? customLogoImg : null;
-    const cstH = headH * 0.58;
-    const cstW = cstLogo ? cstH * cstLogo.naturalWidth / cstLogo.naturalHeight : 0;
-    c.font = '600 ' + Math.round(fs * 0.62) + 'px "PingFang SC",sans-serif';
-    const brandW = hasBrand ? (cstLogo ? cstW + fs * 0.7 : knotH * 0.6 + c.measureText(brandText).width + fs * 0.6) : 0;
+    // 品牌区：优先完整横版 LOGO（红结 + 中国联通 + China unicom），放白底块内等比缩放
+    const brandPick = hasBrand ? logoPick(false) : null;
+    const maxBrandW = (cw - u * 1.6) * 0.46;   // 给标题留出空间
+    let brandMap = null, brandW = 0;
+    if (hasBrand) {
+      if (brandPick) {
+        const box = fitLogo(brandPick.img, Math.max(fs, maxBrandW - fs * 0.7), headH * (brandPick.custom ? 0.58 : 0.64));
+        brandMap = { img: brandPick.img, custom: brandPick.custom, w: box.w, h: box.h };
+        brandW = box.w + fs * 0.7;
+      } else {
+        c.font = '600 ' + Math.round(fs * 0.62) + 'px "PingFang SC",sans-serif';
+        brandW = fs * 0.35 + knotH * KNOT_ASPECT + fs * 0.22 + c.measureText(brandText).width + fs * 0.35;
+      }
+    }
     c.font = '500 ' + fs + 'px "PingFang SC",sans-serif';
     const bodyW = labelW + fs * 0.5 + valW + padX * 2;
     const headNeed = brandW + titleW + fs * 1.2;
@@ -3813,29 +3928,28 @@
       c.save();
       c.beginPath(); c.roundRect ? c.roundRect(bx, by, bw, headH, [u * 0.5, u * 0.5, 0, 0]) : c.rect(bx, by, bw, headH); c.clip();
       c.fillStyle = headColor; c.fillRect(bx, by, bw, headH);
-      c.fillStyle = '#fff'; c.font = '600 ' + Math.round(fs * 1.15) + 'px "PingFang SC","Microsoft YaHei",sans-serif';
-      c.textAlign = 'left'; c.textBaseline = 'middle';
-      const title = hasTitle ? prjTitle : '';
-      const tw = title ? c.measureText(title).width : 0;
-      // 品牌区宽度：红结 + 品牌名横排
-      c.font = '600 ' + Math.round(fs * 0.62) + 'px "PingFang SC",sans-serif';
-      const brandTextW = c.measureText(brandText).width;
-      const logoW = hasBrand ? (cstLogo ? cstW + fs * 0.7 : knotH * 0.6 + brandTextW + fs * 0.6) : 0;
-      if (title) c.fillText(clipText(c, title, bw - logoW - fs * 0.8), bx + logoW + (bw - logoW - tw) / 2, by + headH / 2);
-      // 白底品牌块
+      // 白底品牌块：完整 LOGO 等比放入块内，左右留白对称
       if (hasBrand) {
-        const lw = logoW;
         c.fillStyle = '#fff';
-        c.fillRect(bx, by, lw, headH);
-        if (cstLogo) {
-          // 自定义图标：等比放进白块，左边距与默认组合对齐
-          c.drawImage(cstLogo, bx + fs * 0.35, by + (headH - cstH) / 2, cstW, cstH);
+        c.fillRect(bx, by, brandW, headH);
+        if (brandMap) {
+          c.drawImage(brandMap.img, bx + (brandW - brandMap.w) / 2, by + (headH - brandMap.h) / 2, brandMap.w, brandMap.h);
         } else {
-          drawKnot(c, bx + fs * 0.35 + knotH * 0.3, by + headH / 2, knotH * 0.62);
+          const kw = knotH * KNOT_ASPECT;
+          drawKnot(c, bx + fs * 0.35 + kw / 2, by + headH / 2, knotH * 0.62);
           c.fillStyle = '#e60012'; c.font = '600 ' + Math.round(fs * 0.62) + 'px "PingFang SC",sans-serif';
           c.textAlign = 'left'; c.textBaseline = 'middle';
-          c.fillText(brandText, bx + fs * 0.35 + knotH * 0.62, by + headH / 2);
+          c.fillText(brandText, bx + fs * 0.35 + kw + fs * 0.22, by + headH / 2);
         }
+      }
+      // 标题：在品牌块右侧剩余区域内居中，不压品牌块
+      if (hasTitle) {
+        c.fillStyle = '#fff'; c.font = '600 ' + Math.round(fs * 1.15) + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+        c.textAlign = 'left'; c.textBaseline = 'middle';
+        const titleRoom = Math.max(fs, bw - brandW - fs * 1.2);
+        const titleTxt = clipText(c, prjTitle, titleRoom);
+        const tw2 = c.measureText(titleTxt).width;
+        c.fillText(titleTxt, bx + brandW + fs * 0.6 + Math.max(0, (titleRoom - tw2) / 2), by + headH / 2);
       }
       c.restore();
     }
@@ -3909,8 +4023,8 @@
     const availH = ch * 0.72;
     let need = 0;
     if (markStyle === 'compact') need = u * 5.2 + u * 0.8 + rows.length * fs * 1.6 + u * 0.8;
-    else if (markStyle === 'brand') need = fs * 2.5 + (promoTitle ? fs * 1.67 : 0) + rows.length * fs * 1.45 + u * 0.4;
-    else if (markStyle === 'simple') need = rows.length * fs * 1.62 + u * 0.6;
+    else if (markStyle === 'brand') need = fs * 3.1 + (promoTitle ? fs * 1.67 : 0) + rows.length * fs * 1.45 + u * 0.4;
+    else if (markStyle === 'simple') need = ((unicorn && brandText) ? fs * 1.5 : 0) + rows.length * fs * 1.62 + u * 0.6;
     else if (markStyle === 'clock') need = u * 3.4 * 1.15 + u * 1.0 * 1.75 + u * 0.95 * 1.5;
     else need = fs * 2 + (fields.content && content ? fs * 1.9 : 0) + rows.length * fs * 1.5 + u * 0.6;
     let k = 1;

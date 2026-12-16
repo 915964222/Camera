@@ -1,7 +1,7 @@
 {
-  "versionCode": 33,
-  "versionName": "1.9.6",
-  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.6_debug.apk?sharecode=QZM4JCRY6A",
-  "notes": "v1.9.6：专业美颜——磨皮/美白/红润/大眼/瘦脸五项滑块精调，接入人脸定位实现局部大眼瘦脸，多尺度保边磨皮保留皮肤质感与五官边缘；取景实时调色，成片全面生效。",
-  "size": 4376646
+  "versionCode": 34,
+  "versionName": "1.9.7",
+  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.7_debug.apk?sharecode=QZM4JCRY6A",
+  "notes": "v1.9.7：修复水印 LOGO 显示不全——品牌卡片、品牌宣传、紧凑定位、简洁叠加风格统一改用完整横版联通 LOGO（红结+中国联通+China unicom），按比例缩放并避让标题文字，自定义 LOGO 同样不再被裁切。",
+  "size": 4484455
 }
