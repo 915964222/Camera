@@ -7,9 +7,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import androidx.core.content.FileProvider;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.PointF;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.media.FaceDetector;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -57,6 +61,7 @@ public class MainActivity extends BridgeActivity {
         wv.addJavascriptInterface(new CloudBridge(), "NativeCloud");
         local = new LocalStore(this);
         wv.addJavascriptInterface(new LocalBridge(), "NativeLocal");
+        wv.addJavascriptInterface(new BeautyBridge(), "NativeBeauty");
         // 允许自动播放与 getUserMedia，不强制用户手势
         wv.getSettings().setMediaPlaybackRequiresUserGesture(false);
         wv.getSettings().setJavaScriptEnabled(true);
@@ -732,6 +737,48 @@ public class MainActivity extends BridgeActivity {
             }
             runOnUiThread(MainActivity.this::requestNativeLocation);
             return true;
+        }
+    }
+
+    // 美颜人脸定位：返回两眼连线中点、瞳距（均按画面归一化），前端据此做大眼/瘦脸与面部加权
+    public class BeautyBridge {
+        @JavascriptInterface
+        public String detectFace(String dataUrl) {
+            Bitmap rgb = null;
+            try {
+                if (dataUrl == null) return "{\"ok\":false}";
+                int idx = dataUrl.indexOf("base64,");
+                String b64 = idx >= 0 ? dataUrl.substring(idx + 7) : dataUrl;
+                byte[] bytes = Base64.getDecoder().decode(b64);
+                Bitmap src = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                if (src == null) return "{\"ok\":false}";
+                int max = 480;
+                float k = Math.min(1f, max / (float) Math.max(src.getWidth(), src.getHeight()));
+                int w = Math.max(2, Math.round(src.getWidth() * k));
+                int h = Math.max(2, Math.round(src.getHeight() * k));
+                Bitmap scaled = Bitmap.createScaledBitmap(src, w, h, true);
+                if (scaled != src) src.recycle();
+                rgb = scaled.copy(Bitmap.Config.RGB_565, false);
+                if (rgb == null) return "{\"ok\":false}";
+                scaled.recycle();
+                FaceDetector fd = new FaceDetector(rgb.getWidth(), rgb.getHeight(), 1);
+                FaceDetector.Face[] faces = new FaceDetector.Face[1];
+                int n = fd.findFaces(rgb, faces);
+                if (n <= 0 || faces[0] == null) return "{\"ok\":false}";
+                PointF mid = new PointF();
+                faces[0].getMidPoint(mid);
+                float eyes = faces[0].eyesDistance();
+                float conf = faces[0].confidence();
+                if (eyes <= 1f || mid.x <= 0f || mid.y <= 0f) return "{\"ok\":false}";
+                return "{\"ok\":true,\"cx\":" + (mid.x / rgb.getWidth())
+                        + ",\"cy\":" + (mid.y / rgb.getHeight())
+                        + ",\"eyeDist\":" + (eyes / rgb.getWidth())
+                        + ",\"conf\":" + conf + "}";
+            } catch (Throwable t) {
+                return "{\"ok\":false}";
+            } finally {
+                try { if (rgb != null) rgb.recycle(); } catch (Throwable ignored) { }
+            }
         }
     }
 }

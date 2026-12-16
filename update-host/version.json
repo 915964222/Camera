@@ -1,7 +1,7 @@
 {
-  "versionCode": 32,
-  "versionName": "1.9.5",
-  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.5_debug.apk?sharecode=QZM4JCRY6A",
-  "notes": "v1.9.5：重做美颜——肤色识别 + 保边磨皮 + 美白红润，保留五官边缘、不糊整张画面；照片、视频与取景都生效。",
-  "size": 4371398
+  "versionCode": 33,
+  "versionName": "1.9.6",
+  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.6_debug.apk?sharecode=QZM4JCRY6A",
+  "notes": "v1.9.6：专业美颜——磨皮/美白/红润/大眼/瘦脸五项滑块精调，接入人脸定位实现局部大眼瘦脸，多尺度保边磨皮保留皮肤质感与五官边缘；取景实时调色，成片全面生效。",
+  "size": 4376646
 }
