@@ -54,7 +54,10 @@ class LocalStore {
             if (bs != null) {
                 long cut = System.currentTimeMillis() - 45L * 24 * 3600 * 1000;
                 for (File f : bs) {
-                    if (f.isFile() && f.lastModified() < cut) f.delete();
+                    if (!f.isFile()) continue;
+                    // 上次录像中途被杀留下的分片临时文件，直接清掉
+                    if (f.getName().endsWith(".part")) { f.delete(); continue; }
+                    if (f.lastModified() < cut) f.delete();
                 }
             }
         } catch (Exception ignored) { }
@@ -65,15 +68,17 @@ class LocalStore {
         worker.execute(() -> {
             try {
                 byte[] data = Base64.decode(base64, Base64.DEFAULT);
-                File f = new File(dir, safeName(name));
+                String finalName = safeName(name);
+                String mime = mimeOf(finalName);
+                File f = new File(dir, finalName);
                 try (FileOutputStream o = new FileOutputStream(f)) { o.write(data); }
                 // 先按落盘时间更新，保证列表排序稳定
                 f.setLastModified(System.currentTimeMillis());
 
                 boolean gallery = false;
-                if (alsoGallery) gallery = app.saveToGallery(data, name, "image/jpeg");
+                if (alsoGallery) gallery = app.saveToGallery(data, finalName, mime);
 
-                makeThumb(f);
+                if (!isVideoName(finalName)) makeThumb(f);
 
                 JSONObject o = new JSONObject();
                 o.put("t", "saved");
@@ -82,10 +87,90 @@ class LocalStore {
                 o.put("size", f.length());
                 o.put("time", f.lastModified());
                 o.put("gallery", gallery);
+                o.put("mime", mime);
                 emit(o.toString());
             } catch (Exception e) {
                 emit("{\"t\":\"saved\",\"ok\":false,\"msg\":\"" + esc(msg(e)) + "\"}");
             }
+        });
+    }
+
+    // ===== 对外：录像分片直写 =====
+    // 视频每秒一片追加到临时文件，录完再改成正式文件名。
+    // 不能在网页端把整段视频转成 base64 一次过桥——长一点的视频会超出 JS 桥上限/爆内存，表现为「录完没保存」。
+    private File recTmp;
+    private String recName;
+    private boolean recGallery;
+
+    void videoStart(final String name, final boolean alsoGallery) {
+        worker.execute(() -> {
+            try {
+                if (recTmp != null) { recTmp.delete(); recTmp = null; }
+                recName = safeName(name);
+                recGallery = alsoGallery;
+                recTmp = new File(dir, "rec_" + System.currentTimeMillis() + ".part");
+                try (FileOutputStream o = new FileOutputStream(recTmp, false)) { /* 建空文件 */ }
+            } catch (Exception e) { recTmp = null; }
+        });
+    }
+
+    void videoChunk(final String base64) {
+        worker.execute(() -> {
+            if (recTmp == null) return;
+            try {
+                byte[] d = Base64.decode(base64, Base64.DEFAULT);
+                try (FileOutputStream o = new FileOutputStream(recTmp, true)) { o.write(d); }
+            } catch (Exception ignored) { }
+        });
+    }
+
+    void videoFinish() {
+        worker.execute(() -> {
+            try {
+                if (recTmp == null || !recTmp.isFile() || recTmp.length() == 0) {
+                    if (recTmp != null) recTmp.delete();
+                    recTmp = null;
+                    emit("{\"t\":\"saved\",\"ok\":false,\"msg\":\"录像为空\"}");
+                    return;
+                }
+                File f = new File(dir, recName);
+                if (f.exists()) f.delete();
+                if (!recTmp.renameTo(f)) {
+                    try (java.io.FileInputStream in = new java.io.FileInputStream(recTmp);
+                         FileOutputStream o = new FileOutputStream(f)) {
+                        byte[] buf = new byte[64 * 1024];
+                        int n;
+                        while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+                    }
+                    recTmp.delete();
+                }
+                recTmp = null;
+                f.setLastModified(System.currentTimeMillis());
+
+                String mime = mimeOf(recName);
+                boolean gallery = false;
+                if (recGallery) {
+                    try { gallery = app.saveToGallery(readFile(f), recName, mime); } catch (Exception ignored) { }
+                }
+
+                JSONObject o = new JSONObject();
+                o.put("t", "saved");
+                o.put("ok", true);
+                o.put("name", f.getName());
+                o.put("size", f.length());
+                o.put("time", f.lastModified());
+                o.put("gallery", gallery);
+                o.put("mime", mime);
+                emit(o.toString());
+            } catch (Exception e) {
+                emit("{\"t\":\"saved\",\"ok\":false,\"msg\":\"" + esc(msg(e)) + "\"}");
+            }
+        });
+    }
+
+    void videoAbort() {
+        worker.execute(() -> {
+            if (recTmp != null) { recTmp.delete(); recTmp = null; }
         });
     }
 
@@ -95,7 +180,7 @@ class LocalStore {
             try {
                 List<File> items = new ArrayList<>();
                 File[] fs = dir.listFiles();
-                if (fs != null) for (File f : fs) if (f.isFile()) items.add(f);
+                if (fs != null) for (File f : fs) if (f.isFile() && !f.getName().endsWith(".part")) items.add(f);
                 Collections.sort(items, new Comparator<File>() {
                     @Override public int compare(File a, File b) { return Long.compare(b.lastModified(), a.lastModified()); }
                 });
@@ -149,7 +234,7 @@ class LocalStore {
                 File f = new File(dir, safeName(name));
                 if (!f.exists()) { emit("{\"t\":\"read\",\"name\":\"" + esc(name) + "\",\"ok\":false,\"msg\":\"文件不存在\"}"); return; }
                 byte[] b = readFile(f);
-                String mime = name.toLowerCase().endsWith(".mp4") ? "video/mp4" : "image/jpeg";
+                String mime = mimeOf(name);
                 String b64 = Base64.encodeToString(b, Base64.NO_WRAP);
                 emit("{\"t\":\"read\",\"name\":\"" + esc(name) + "\",\"ok\":true,\"mime\":\"" + mime
                         + "\",\"data\":\"data:" + mime + ";base64," + b64 + "\"}");
@@ -177,8 +262,7 @@ class LocalStore {
             try {
                 File f = new File(dir, safeName(name));
                 if (!f.exists()) { emit("{\"t\":\"exported\",\"name\":\"" + esc(name) + "\",\"ok\":false,\"msg\":\"文件不存在\"}"); return; }
-                boolean ok = app.saveToGallery(readFile(f), f.getName(),
-                        name.toLowerCase().endsWith(".mp4") ? "video/mp4" : "image/jpeg");
+                boolean ok = app.saveToGallery(readFile(f), f.getName(), mimeOf(name));
                 emit("{\"t\":\"exported\",\"name\":\"" + esc(name) + "\",\"ok\":" + ok + "}");
             } catch (Exception e) {
                 emit("{\"t\":\"exported\",\"name\":\"" + esc(name) + "\",\"ok\":false,\"msg\":\"" + esc(msg(e)) + "\"}");
@@ -238,7 +322,7 @@ class LocalStore {
     private void makeThumb(File src) {
         try {
             String n = src.getName();
-            if (n.toLowerCase().endsWith(".mp4")) return;   // 视频不做缩略图，界面用占位
+            if (isVideoName(n)) return;   // 视频不做缩略图，界面用占位
             File t = new File(tdir, n + ".jpg");
             if (t.exists() && t.length() > 0) return;
 
@@ -280,6 +364,20 @@ class LocalStore {
             }
         }
         return b;
+    }
+
+    /** 按扩展名判 MIME：WebView 的 MediaRecorder 多数产出 webm，不能一律当 jpeg/mp4 处理。 */
+    static String mimeOf(String name) {
+        String n = name == null ? "" : name.toLowerCase(java.util.Locale.US);
+        if (n.endsWith(".mp4") || n.endsWith(".mov")) return "video/mp4";
+        if (n.endsWith(".webm")) return "video/webm";
+        if (n.endsWith(".3gp")) return "video/3gpp";
+        if (n.endsWith(".png")) return "image/png";
+        return "image/jpeg";
+    }
+
+    static boolean isVideoName(String name) {
+        return mimeOf(name).startsWith("video");
     }
 
     /** 文件名只留安全字符，防目录穿越。 */

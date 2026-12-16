@@ -658,6 +658,19 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public void deleteMany(String namesJson) { local.deleteMany(namesJson); }
+
+        // 录像分片直写：边录边追加落盘，避免整段视频 base64 一次过桥
+        @JavascriptInterface
+        public void videoStart(String name, boolean alsoGallery) { local.videoStart(name, alsoGallery); }
+
+        @JavascriptInterface
+        public void videoChunk(String base64) { local.videoChunk(base64); }
+
+        @JavascriptInterface
+        public void videoFinish() { local.videoFinish(); }
+
+        @JavascriptInterface
+        public void videoAbort() { local.videoAbort(); }
     }
 
     /** 供云端下载后直接落相册（WebView 里 fetch 预签名 URL 会被 CORS 拦）。 */

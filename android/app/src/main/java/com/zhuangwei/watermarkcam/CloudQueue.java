@@ -612,6 +612,13 @@ public class CloudQueue {
         });
     }
 
+    private static String videoMime(String key) {
+        String k = key == null ? "" : key.toLowerCase(Locale.US);
+        if (k.endsWith(".webm")) return "video/webm";
+        if (k.endsWith(".3gp")) return "video/3gpp";
+        return "video/mp4";
+    }
+
     private static boolean isVideo(String key) {
         String k = key.toLowerCase(Locale.US);
         return k.endsWith(".mp4") || k.endsWith(".webm") || k.endsWith(".mov") || k.endsWith(".3gp");
@@ -650,7 +657,7 @@ public class CloudQueue {
                 }
                 byte[] d = readBytes(tmp);
                 tmp.delete();
-                boolean ok = app.saveToGallery(d, name, isVideo(key) ? "video/mp4" : "image/jpeg");
+                boolean ok = app.saveToGallery(d, name, isVideo(key) ? videoMime(key) : "image/jpeg");
                 emit("{\"t\":\"saved\",\"ok\":" + ok + "}");
             } catch (Exception e) {
                 emit("{\"t\":\"saved\",\"ok\":false,\"msg\":\"" + esc(e.getMessage()) + "\"}");

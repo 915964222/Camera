@@ -1954,7 +1954,8 @@
   let toastTimer = null;
   let mode = 'photo';
   let videoEl = null, videoRAF = null, recorder = null, recChunks = [], recTimer = null, recStart = 0;
-  let recSink = false, recChain = Promise.resolve();   // 分片直写原生，避免几十 MB 一次性过桥
+  let recSink = false, recLocalSink = false, recChain = Promise.resolve();   // 分片直写原生，避免几十 MB 一次性过桥
+  let recWaitName = '';   // 本机直写视频等待原生日志回执时的文件名（用来提示保存结果）
   // 摄像头直拍视频：录制画布逐帧合成「画面 + 水印」，再交给 MediaRecorder
   let recLive = false, recStarting = false, recCanvas = null, recCtx = null, recRAF = null, recOutStream = null;
   let micStream = null, micPromise = null;             // 录音（无权限时降级为无声视频）
@@ -2678,7 +2679,12 @@
         }
         if ($('localSheet').classList.contains('open')) renderLocal();
         renderMe();
+        if (recWaitName && ev.name === recWaitName) {
+          recWaitName = '';
+          toast((ev.gallery ? '已保存到相册：' : '已存本机：') + ev.name, 1800);
+        }
       } else {
+        if (recWaitName) recWaitName = '';
         toast('本机保存失败：' + (ev.msg || '未知'), 2400);
       }
     } else if (ev.t === 'list') {
@@ -3257,6 +3263,7 @@
 
   // 出图交付：本机网盘永远留一份（未登录也能用），登录且配置好才同时进云端
   function deliver(dataUrl, name, mime) {
+    mime = String(mime || '').split(';')[0];   // 去掉 ;codecs=... 参数，只留标准主类型
     // 视频的 MIME 可能带编码参数（video/mp4;codecs=avc1...,mp4a...），里面本身有逗号，
     // 不能按第一个逗号切，否则 base64 头部会被拼进 codec 名字，落盘视频直接损坏
     const bi = dataUrl.indexOf(';base64,');
@@ -6004,13 +6011,22 @@
       pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + '.' + ext;
   }
 
-  // 公共录像器：分片收集 / 云端直写 + 计时条（摄像头直拍与导入视频共用）
+  // 公共录像器：分片收集 / 云端与本机直写 + 计时条（摄像头直拍与导入视频共用）
   function beginRecorder(outStream, mime, vname, onDone, startMsg) {
-    // 登录且云端就绪时走分片直写：每秒一片落盘，内存里始终只有一片
+    // MIME 只留主类型（video/webm、video/mp4），codecs 参数不能带进原生落盘与云端 Content-Type
+    const pureMime = String(mime || '').split(';')[0] || 'video/mp4';
+    // 已登录且云端就绪时走云端分片直写：每秒一片落盘，内存里始终只有一片
     recSink = false;
     if (window.NativeCloud && cloudReady() && session.ok && window.NativeCloud.recStart) {
-      try { window.NativeCloud.recStart(vname, mime || 'video/mp4'); recSink = true; }
+      try { window.NativeCloud.recStart(vname, pureMime); recSink = true; }
       catch (e) { recSink = false; }
+    }
+    // 本机网盘也走分片直写：每秒一片追加进私有目录的临时文件，录完再落成正式文件。
+    // 之前整段 blob 转 base64 一次过桥，视频稍长就会超过桥上限/爆内存，表现就是「录完没保存下来」。
+    recLocalSink = false;
+    if (window.NativeLocal && window.NativeLocal.videoStart) {
+      try { window.NativeLocal.videoStart(vname, !!cloudCfg.keepLocal); recLocalSink = true; }
+      catch (e) { recLocalSink = false; }
     }
     recChunks = [];
     recChain = Promise.resolve();
@@ -6018,7 +6034,7 @@
     recorder = new MediaRecorder(outStream, mime ? { mimeType: mime, videoBitsPerSecond: 4000000 } : undefined);
     recorder.ondataavailable = e => {
       if (!e.data || !e.data.size) return;
-      if (!recSink) { recChunks.push(e.data); return; }
+      if (!recSink && !recLocalSink) { recChunks.push(e.data); return; }
       const blob = e.data;
       // FileReader 是异步的，多片必须串成一条链，否则写盘顺序会乱、文件直接废掉
       recChain = recChain.then(() => new Promise(res => {
@@ -6026,7 +6042,12 @@
         fr.onloadend = () => {
           try {
             const str = String(fr.result);
-            window.NativeCloud.recChunk(str.substring(str.indexOf(',') + 1));
+            // MIME 带 codecs 时本身含逗号（video/mp4;codecs=avc1.42E01E,mp4a.40.2），
+            // 必须按 ';base64,' 定位，按第一个逗号切会把 "mp4a.40.2;base64," 残片写进文件，视频直接损坏
+            const bi = str.indexOf(';base64,');
+            const b64 = bi >= 0 ? str.substring(bi + 8) : str.substring(str.indexOf(',') + 1);
+            if (recSink) window.NativeCloud.recChunk(b64);
+            if (recLocalSink) window.NativeLocal.videoChunk(b64);
           } catch (err) { }
           res();
         };
@@ -6036,10 +6057,19 @@
     };
     recorder.onstop = () => {
       if (onDone) { try { onDone(); } catch (e) { } }
-      if (recSink) {
+      if (recSink || recLocalSink) {
         recChain.then(() => {
-          try { window.NativeCloud.recFinish(); } catch (e) { toast('提交失败：' + (e.message || e)); }
-          toast('已提交云端：' + vname, 1800);
+          if (recSink) {
+            try { window.NativeCloud.recFinish(); }
+            catch (e) { toast('上传失败：' + (e.message || e)); }
+          }
+          if (recLocalSink) {
+            recWaitName = vname;
+            try { window.NativeLocal.videoFinish(); }
+            catch (e) { recWaitName = ''; toast('保存失败：' + (e.message || e)); }
+          } else if (recSink) {
+            toast('已提交云端：' + vname, 1800);
+          }
         });
         return;
       }
@@ -6056,7 +6086,7 @@
       const sec = Math.floor((Date.now() - recStart) / 1000);
       $('rectime').textContent = pad(Math.floor(sec / 60)) + ':' + pad(sec % 60);
     }, 500);
-    if (!startMsg) startMsg = recSink ? '开始录制（边录边上传）' : '开始录制';
+    if (!startMsg) startMsg = (recSink || recLocalSink) ? '开始录制（边录边保存）' : '开始录制';
     if (startMsg) toast(startMsg);
   }
 
@@ -7952,6 +7982,7 @@
     get recSize() { return recCanvas ? recCanvas.width + 'x' + recCanvas.height : ''; },
     get recState() { return recorder ? recorder.state : 'none'; },
     get recChunks() { return recChunks.length; },
+    get recSinks() { return { cloud: recSink, local: recLocalSink }; },
     shotBaseName,
     drawMark, addExif, parseCoord, geo, currentTime, saveConfig, refreshSheetValues,
     invalidateWatermark, paintWatermark,

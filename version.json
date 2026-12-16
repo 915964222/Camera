@@ -1,7 +1,7 @@
 {
-  "versionCode": 35,
-  "versionName": "1.9.8",
-  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.8_debug.apk?sharecode=QZM4JCRY6A",
-  "notes": "v1.9.8：水印模板与版式大幅扩充——新增 4 种排版风格（底部横幅、网格卡片、胶囊标签、工单票据），内置模板由 16 个增至 33 个，覆盖安全巡检、竣工验收、装维签到、车辆出行、基站维护、设备巡检、质量抽检、培训记录、资产登记、外勤打卡、宽带测速、会议记录、客户回访、施工工单、隐患上报、物资盘点、消防检查；全部版式支持自定义 LOGO 等比不裁切。",
-  "size": 4493064
+  "versionCode": 36,
+  "versionName": "1.9.9",
+  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.9_debug.apk?sharecode=QZM4JCRY6A",
+  "notes": "v1.9.9：修复视频拍摄保存不下来——录像改为每秒一片直接落盘（不再等录完整段视频转换后过大丢失），修正带编码参数的 MP4 分片被截断损坏的问题，视频按容器类型（MP4/WebM）正确写入系统相册与相册播放。",
+  "size": 4495564
 }
