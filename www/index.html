@@ -1659,7 +1659,7 @@
       <div class="doc">
         <h4>这些水印能证明什么</h4>
         <p><span class="badge">时间</span>取设备系统时钟，无法在应用内修改，除非你手动覆盖。</p>
-        <p><span class="badge">地点</span>由 GPS 定位后反向地理编码得到，经纬度为原始坐标。</p>
+        <p><span class="badge">地点</span>由 GPS 定位后反向地理编码得到；经纬度已转为高德/腾讯地图通用的 GCJ-02 坐标（与国内地图 App 一致，支持复制到地图核对）。</p>
         <p><span class="badge b3">天气</span>来自公开气象接口，可能有延迟。</p>
         <h4>装维常用字段</h4>
         <p><span class="badge b2">标题</span>工程类型，如「装维施工」「巡检打卡」。</p>
@@ -5496,9 +5496,52 @@
     return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
   }
 
+  // ===== 坐标系纠偏：WGS-84 → GCJ-02 =====
+  // 手机系统定位给的是 WGS-84（GPS 原始坐标），而高德反查接口、高德/腾讯地图用的是 GCJ-02。
+  // 不转换直接查地址或贴到高德地图核对，会偏 300~600 米——这是「定位不准」的主因。
+  const GCJ_A = 6378245.0, GCJ_EE = 0.00669342162296594323;
+  function outOfChina(lat, lon) {
+    return lon < 72.004 || lon > 137.8347 || lat < 0.8293 || lat > 55.8271;
+  }
+  function _gcjTLat(x, y) {
+    let r = -100 + 2 * x + 3 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+    r += (20 * Math.sin(6 * x * Math.PI) + 20 * Math.sin(2 * x * Math.PI)) * 2 / 3;
+    r += (20 * Math.sin(y * Math.PI) + 40 * Math.sin(y / 3 * Math.PI)) * 2 / 3;
+    r += (160 * Math.sin(y / 12 * Math.PI) + 320 * Math.sin(y * Math.PI / 30)) * 2 / 3;
+    return r;
+  }
+  function _gcjTLon(x, y) {
+    let r = 300 + x + 2 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+    r += (20 * Math.sin(6 * x * Math.PI) + 20 * Math.sin(2 * x * Math.PI)) * 2 / 3;
+    r += (20 * Math.sin(x * Math.PI) + 40 * Math.sin(x / 3 * Math.PI)) * 2 / 3;
+    r += (150 * Math.sin(x / 12 * Math.PI) + 300 * Math.sin(x / 30 * Math.PI)) * 2 / 3;
+    return r;
+  }
+  function wgs2gcj(lat, lon) {
+    if (!isFinite(lat) || !isFinite(lon) || outOfChina(lat, lon)) return { lat, lon };
+    let dLat = _gcjTLat(lon - 105, lat - 35), dLon = _gcjTLon(lon - 105, lat - 35);
+    const radLat = lat / 180 * Math.PI;
+    let magic = Math.sin(radLat);
+    magic = 1 - GCJ_EE * magic * magic;
+    const sqrtMagic = Math.sqrt(magic);
+    dLat = (dLat * 180) / ((GCJ_A * (1 - GCJ_EE)) / (magic * sqrtMagic) * Math.PI);
+    dLon = (dLon * 180) / (GCJ_A / sqrtMagic * Math.cos(radLat) * Math.PI);
+    return { lat: lat + dLat, lon: lon + dLon };
+  }
+  // 位置点时间戳距今毫秒；没有时间戳（老接口/测试）按当前点处理
+  function posAgeMs(p) {
+    const t = p && p.coords && p.coords.timestamp;
+    if (typeof t !== 'number' || !isFinite(t) || t <= 0) return 0;
+    return Math.max(0, Date.now() - t);
+  }
+  const GEO_STALE_MS = 120000;    // 超过 2 分钟的定位缓存不可信，直接丢弃
+  const GEO_GOOD_ACC = 20;        // 新鲜且精度 ≤20 米立刻收工
+  const GEO_SOFT_MS = 15000;      // 15 秒时精度 ≤80 米也落地
+  const GEO_HARD_MS = 25000;      // 最多等 25 秒，有粗点也先用
+
   // 原生定位兜底：仅 APK 内有 NativeSaver，浏览器里直接返回 null
-  // seq 用来隔离轮次：上一轮的 9 秒超时不能清掉新一轮挂上的回调
-  function nativeGeolocate(seq) {
+  // seq 用来隔离轮次；onPos 回流式多次回调，先粗后精可更新
+  function nativeGeolocate(seq, onPos) {
     return new Promise(resolve => {
       const ns = window.NativeSaver;
       if (!ns || !ns.requestLocation) { resolve(null); return; }
@@ -5514,26 +5557,29 @@
         }
         resolve(stale ? null : v);
       };
-      to = setTimeout(() => finish(null), 9000);
-      window.__nativeLoc = (lat, lon, acc, heading) => finish({
-        coords: {
-          latitude: lat, longitude: lon,
-          accuracy: acc > 0 ? acc : null,
-          heading: (heading !== undefined && heading >= 0) ? heading : null
-        }
-      });
+      to = setTimeout(() => finish(null), GEO_HARD_MS + 2000);
+      window.__nativeLoc = (lat, lon, acc, heading, ts) => {
+        if (done || seq !== geoSeq) return;
+        const p = {
+          coords: {
+            latitude: lat, longitude: lon,
+            accuracy: acc > 0 ? acc : null,
+            heading: (heading !== undefined && heading >= 0) ? heading : null,
+            timestamp: (typeof ts === 'number' && ts > 0) ? ts : null
+          }
+        };
+        if (onPos) onPos(p);
+        if (acc > 0 && acc <= 10) finish(p);   // 足够准就收尾
+      };
       window.__nativeLocFail = () => finish(null);
       try { if (!ns.requestLocation()) finish(null); } catch (e) { finish(null); }
     });
   }
 
-  // 定位：连续取点，用精度最好的一次落地
-  // 单次 getCurrentPosition 常返回缓存的粗定位（WiFi/IP 定位偏差可达几百米），
-  // 所以这里 watch 攒点：精度 ≤25 米立刻收工，否则 10 秒内选最优
-  // 关键修复：用户授权后 postGeoRetry 调 geo(true)，必须能立刻重新发起。
-  // 旧代码被「geoBusy && 15 秒内 return」吞掉，导致点了允许却还是拿不到位置。
-  // 现在每轮用 geoSeq 编号，旧轮的 watch/timer/原生回调全部作废，force 直接开新一轮。
-  // 自动定位失败/超时后的后台重试：最多两次，不打扰用户、不覆盖手填地点
+  // 定位：连续取点，用「新鲜 + 精度最好」的一次落地
+  // 单次 getCurrentPosition 常返回缓存的粗定位（WiFi/基站偏差可达几百米），
+  // 而且缓存可能是上次在别处留下的 —— 超过 2 分钟的点直接丢弃，绝不把旧位置当现在。
+  // 新鲜且 ≤20 米立刻收工；15 秒精度 ≤80 米先落地；最晚 25 秒用当前最优点。
   function scheduleGeoRetry() {
     if (geoRetryTimer || geoRetryCount >= 2) return;
     const delay = geoRetryCount === 0 ? 2500 : 6000;
@@ -5565,42 +5611,57 @@
     geoBusyAt = Date.now();
     // 不显示「定位中…」：定位常在几秒内落地，挂个进行中状态反而像卡住
 
-    let best = null, settled = false;
+    let best = null, settled = false, softTimer = null;
     const alive = () => seq === geoSeq && !settled;
     const stopAll = () => {
       if (geoWatch !== null) { try { navigator.geolocation.clearWatch(geoWatch); } catch (e) { } geoWatch = null; }
       if (geoTimer !== null) { clearTimeout(geoTimer); geoTimer = null; }
-      if (seq === geoSeq) geoBusy = false;      // 只让当前轮复位状态
+      if (softTimer !== null) { clearTimeout(softTimer); softTimer = null; }
+      if (seq === geoSeq) {
+        geoBusy = false;                        // 只让当前轮复位状态
+        window.__nativeLoc = null;              // 停止接收原生后续回调
+        window.__nativeLocFail = null;
+      }
     };
     const settle = pos => { if (!alive()) return; settled = true; stopAll(); applyPosition(pos); };
 
-    // 原生定位并行兜底：WebView 内核拿不到位置时（权限被吞/内核不支持），走系统 LocationManager
-    nativeGeolocate(seq).then(p => {
+    // 取点：丢弃超过 2 分钟的旧缓存；新鲜点按精度选优；越准越早收工
+    const take = p => {
       if (!p || !alive()) return;
-      const a = p.coords.accuracy || 9999;
-      if (a <= 50) settle(p);                                  // 够准就直接落地
-      else if (!best || a < (best.coords.accuracy || 9999)) best = p;   // 否则留作备选
-    });
+      const c = p.coords || {};
+      if (typeof c.latitude !== 'number' || typeof c.longitude !== 'number' ||
+        isNaN(c.latitude) || isNaN(c.longitude)) return;
+      if (posAgeMs(p) > GEO_STALE_MS) return;   // 旧位置绝不能当现在
+      const a = c.accuracy || 9999;
+      if (!best || a < (best.coords.accuracy || 9999)) best = p;
+      if (a <= GEO_GOOD_ACC) settle(p);          // 新鲜且够准，立即落地
+    };
 
-    // 兜底：到点还没拿到理想精度，有粗定位也先用，比空着强
+    // 原生定位并行兜底（流式回调：先粗后精都能进入选优）
+    nativeGeolocate(seq, take).then(p => { if (p) take(p); });
+
+    // 软超时：15 秒时若已有 ≤80 米的点就先落地，不再干等
+    softTimer = setTimeout(() => {
+      if (!alive()) return;
+      if (best && (best.coords.accuracy || 9999) <= 80) settle(best);
+    }, GEO_SOFT_MS);
+
+    // 硬超时：最多等 25 秒，有粗定位也先用，比空着强
     geoTimer = setTimeout(() => {
       if (!alive()) return;
-      if (best) settle(best);
-      else {
-        stopAll();
-        $('geoText').textContent = '获取定位';
-        if (!silent) toast('定位超时，请确认已允许定位权限，或在设置里手填地点', 3200);
-        scheduleGeoRetry();
-      }
-    }, 10000);
+      if (best) { settle(best); return; }
+      stopAll();
+      $('geoText').textContent = '获取定位';
+      if (!silent) toast('定位超时，请到开阔处或打开 GPS 后重试', 3200);
+      scheduleGeoRetry();
+    }, GEO_HARD_MS);
 
     // 只有 WebView 内核可用时才挂 watch；纯原生兜底场景跳过
     if (!hasWeb) return;
     try {
       geoWatch = navigator.geolocation.watchPosition(pos => {
         if (!alive()) return;
-        if (!best || pos.coords.accuracy < best.coords.accuracy) best = pos;
-        if (pos.coords.accuracy <= 25) settle(pos);   // 够准就不再多等
+        take(pos);
       }, err => {
         if (!alive()) return;
         if (best) { settle(best); return; }
@@ -5611,7 +5672,7 @@
           ? '定位权限被拒绝，请在系统设置里允许后重试'
           : '定位失败，请到开阔处或打开 GPS 后重试', 3200);
         if (!denied) scheduleGeoRetry();   // 权限被拒需用户操作，不空转重试
-      }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+      }, { enableHighAccuracy: true, timeout: GEO_HARD_MS, maximumAge: 0 });
     } catch (e) {
       settled = true; stopAll();
       $('geoText').textContent = '获取定位';
@@ -5651,8 +5712,12 @@
     geoLastOkAt = Date.now();
     geoAcc = c.accuracy || 0;
     geoReady = true;
+    // 系统定位是 WGS-84，高德/腾讯地图与高德反查都用 GCJ-02：统一纠偏后再显示和查地址，
+    // 这样水印坐标贴到高德地图就是实地点，反查地址也不会偏几百米
+    const wgs = { lat, lon };
+    const gcj = wgs2gcj(lat, lon);
     // 手填过的坐标不被覆盖
-    if (!coordManual) coord = fmtCoord(lat, lon);
+    if (!coordManual) coord = fmtCoord(gcj.lat, gcj.lon);
     if (c.heading !== null && c.heading !== undefined && !isNaN(c.heading) && c.heading >= 0) {
       bearing = String(Math.round(c.heading));
     }
@@ -5665,27 +5730,27 @@
 
     // 手填过地点就不再反查覆盖
     if (!placeManual) {
-      const name = await reverseGeocode(lat, lon);
+      const name = await reverseGeocode(gcj.lat, gcj.lon);
       if (name) {
-        place = name; autoPlace = name; placeCoord = coord || fmtCoord(lat, lon);
+        place = name; autoPlace = name; placeCoord = coord || fmtCoord(gcj.lat, gcj.lon);
         placeRetryCount = 0;
         if (placeRetryTimer) { clearTimeout(placeRetryTimer); placeRetryTimer = null; }
       } else {
         // 反查失败：如果已经换了地方（离上次地点 >300 米），清掉旧地址，
         // 免得把上个工地的地名带到这张照片上；原地则保留原地址
         const prev = parseLL(placeCoord);
-        if (!prev || distM(prev, { lat, lon }) > 300) {
-          place = '未识别地址'; placeCoord = fmtCoord(lat, lon);
+        if (!prev || distM(prev, gcj) > 300) {
+          place = '未识别地址'; placeCoord = fmtCoord(gcj.lat, gcj.lon);
         }
-        schedulePlaceRetry(lat, lon);
+        schedulePlaceRetry(gcj.lat, gcj.lon);
         if (wasManual) {
           toast('地址获取失败，请检查网络或高德详细地址 Key，正在自动重试', 3200);
         }
       }
       saveConfig(); refreshSheetValues();
     }
-    weather = await fetchWeather(lat, lon);
-    const elev = await fetchElevation(lat, lon);
+    weather = await fetchWeather(wgs.lat, wgs.lon);
+    const elev = await fetchElevation(wgs.lat, wgs.lon);
     if (elev) { elevation = elev; saveConfig(); }
     refreshSheetValues();
     if (weather) toast('定位成功 · ' + (place.length > 12 ? place.slice(0, 12) + '…' : place), 2200);
@@ -5846,10 +5911,15 @@
     let out = parts.join('');
 
     // 最近道路：road_list 按 distance 升序，取 200 米内第一条，拼上 hn（门牌号/门牌段）
+    // 注意 0 米是合法最近距离，不能用 || 兜底成无穷大
+    const rdist = r => {
+      const v = parseFloat(r && r.distance);
+      return isFinite(v) && v >= 0 ? v : 1e9;
+    };
     const roads = Array.isArray(d.road_list) ? d.road_list.slice() : [];
-    roads.sort((a, b) => (parseFloat(a && a.distance) || 1e9) - (parseFloat(b && b.distance) || 1e9));
+    roads.sort((a, b) => rdist(a) - rdist(b));
     const r0 = roads[0] || null;
-    const d0 = r0 ? parseFloat(r0.distance) : NaN;
+    const d0 = r0 ? rdist(r0) : NaN;
     const rName = r0 ? clean(r0.name) : '';
     if (rName && (isNaN(d0) || d0 <= 200) && out.indexOf(rName) < 0) {
       const hn = String(d.hn || '').trim();
@@ -7230,10 +7300,21 @@
     }
     saveConfig(); closeField(); refreshSheetValues();
     toast('已更新');
-    // 改了高德 Key 后若已有坐标，立刻用新 key 重查一次门牌地址
+    // 改了高德 Key 后若已有坐标，立刻重查一次门牌地址。
+    // 注意 coord 已是 GCJ-02，直接拿去反查，不能再走 applyPosition 二次纠偏
     if (fieldTarget === 'amap' && geoReady) {
       const p = parseLL(coord);
-      if (p) setTimeout(() => applyPosition({ coords: { latitude: p.lat, longitude: p.lon, accuracy: geoAcc, heading: null } }), 60);
+      if (p) setTimeout(async () => {
+        if (placeManual) return;
+        const name = await reverseGeocode(p.lat, p.lon);
+        if (name) {
+          place = name; autoPlace = name; placeCoord = coord;
+          saveConfig(); refreshSheetValues();
+          toast('详细地址已更新');
+        } else if (!place || place === '未识别地址') {
+          toast('地址获取失败，请检查网络或高德详细地址 Key', 2600);
+        }
+      }, 60);
     }
   };
 
@@ -8329,7 +8410,7 @@
     shotBaseName,
     drawMark, addExif, parseCoord, geo, currentTime, saveConfig, refreshSheetValues,
     invalidateWatermark, paintWatermark,
-    computeFingerprint, drawFingerprintQR, shot, checkClockSkew, fetchNetMs, restoreSystemClock, reverseGeocode, amapReverse,
+    computeFingerprint, drawFingerprintQR, shot, checkClockSkew, fetchNetMs, restoreSystemClock, reverseGeocode, amapReverse, wgs2gcj,
     checkUpdate, parseManifest, startDownload, readAppVersion,
     setMode, openVideo, startRecord, stopRecord, pickMime
   };

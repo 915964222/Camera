@@ -204,24 +204,32 @@ public class MainActivity extends BridgeActivity {
     }
 
     // ===== 原生定位兜底：WebView 内核拿不到位置时还有这条路 =====
+    // 只认 2 分钟内的定位：陈旧缓存（例如上次在别处留下的点）绝不冒充当前位置
+    private static boolean isFreshLocation(Location l) {
+        if (l == null) return false;
+        long age = System.currentTimeMillis() - l.getTime();
+        return age >= 0 && age <= 120000;
+    }
+
     private void requestNativeLocation() {
         if (!hasLocationPermission()) { sendLoc(null, "permission"); return; }
         LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
         if (lm == null) { sendLoc(null, "noservice"); return; }
 
-        // 先给最后一次已知位置，室内也能马上有结果
+        // 先给最后一次已知位置（仅限 2 分钟内的新鲜点，室内也能马上有结果）
         Location best = null;
         for (String p : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
             try {
                 if (!lm.isProviderEnabled(p)) continue;
                 Location l = lm.getLastKnownLocation(p);
-                if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
+                if (!isFreshLocation(l)) continue;
+                if (best == null || l.getTime() > best.getTime()) best = l;
             } catch (Exception ignored) { }
         }
         if (best != null) sendLoc(best, null);
 
         final LocationListener lis = new LocationListener() {
-            @Override public void onLocationChanged(Location l) { if (l != null) sendLoc(l, null); }
+            @Override public void onLocationChanged(Location l) { if (isFreshLocation(l)) sendLoc(l, null); }
             @Override public void onStatusChanged(String provider, int status, Bundle extras) { }
             @Override public void onProviderEnabled(String provider) { }
             @Override public void onProviderDisabled(String provider) { }
@@ -230,7 +238,7 @@ public class MainActivity extends BridgeActivity {
             try {
                 if (!lm.isProviderEnabled(p)) continue;
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    lm.getCurrentLocation(p, null, getMainExecutor(), l -> { if (l != null) sendLoc(l, null); });
+                    lm.getCurrentLocation(p, null, getMainExecutor(), l -> { if (isFreshLocation(l)) sendLoc(l, null); });
                 } else {
                     lm.requestSingleUpdate(p, lis, Looper.getMainLooper());
                 }
@@ -248,7 +256,8 @@ public class MainActivity extends BridgeActivity {
         } else {
             float acc = l.hasAccuracy() ? l.getAccuracy() : 0f;
             float hd = l.hasBearing() ? l.getBearing() : -1f;
-            js = "window.__nativeLoc&&window.__nativeLoc(" + l.getLatitude() + "," + l.getLongitude() + "," + acc + "," + hd + ")";
+            // 第 5 个参数是定位时间戳，网页据此丢弃陈旧缓存
+            js = "window.__nativeLoc&&window.__nativeLoc(" + l.getLatitude() + "," + l.getLongitude() + "," + acc + "," + hd + "," + l.getTime() + ")";
         }
         v.post(() -> {
             try { v.evaluateJavascript("(function(){" + js + "})()", null); } catch (Exception ignored) { }

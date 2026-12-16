@@ -80,7 +80,7 @@ window.__geo = { calls: [], nativeCalls: 0, cleared: 0, nativeCb: null, mode: 'n
     await p.evaluate(() => window.__zw.geo(true));
     await sleep(200);
     const r = await p.evaluate(() => ({ coord: window.__zw.coord, acc: window.__zw.fields && window.__zw.fields.geoAcc, geoText: document.getElementById('geoText').textContent }));
-    ok('原生兜底落地坐标', /120\.155100°E/.test(r.coord), JSON.stringify(r));
+    ok('原生兜底落地坐标（WGS→GCJ 纠偏）', /30\.271771°N/.test(r.coord) && /120\.159794°E/.test(r.coord), JSON.stringify(r));
     ok('原生兜底显示精度', /定位/.test(r.geoText) && /米/.test(r.geoText), r.geoText);
     ok('原生 requestLocation 只调一次', await p.evaluate(() => window.__geo.nativeCalls === 1));
     await p.close();
@@ -93,7 +93,7 @@ window.__geo = { calls: [], nativeCalls: 0, cleared: 0, nativeCb: null, mode: 'n
     await p.evaluate(() => window.__zw.geo(true));
     await sleep(60);
     const afterFirst = await p.evaluate(() => ({ n: window.__geo.nativeCalls, coord: window.__zw.coord }));
-    ok('首轮无权限未落地坐标', !/116\.407400/.test(afterFirst.coord), afterFirst.coord);
+    ok('首轮无权限未落地坐标', !/116\.413642/.test(afterFirst.coord), afterFirst.coord);
     ok('首轮确实调用了原生', afterFirst.n === 1, 'nativeCalls=' + afterFirst.n);
 
     // 模拟用户点了「允许」后 postGeoRetry → geo(true)，紧跟首轮（远小于 15 秒）
@@ -101,7 +101,7 @@ window.__geo = { calls: [], nativeCalls: 0, cleared: 0, nativeCb: null, mode: 'n
     await sleep(200);
     const afterRetry = await p.evaluate(() => ({ n: window.__geo.nativeCalls, coord: window.__zw.coord, geoText: document.getElementById('geoText').textContent }));
     ok('force 重试未被 busy 吞（原生二次调用）', afterRetry.n === 2, 'nativeCalls=' + afterRetry.n);
-    ok('force 重试落地新坐标', /116\.407400°E/.test(afterRetry.coord), afterRetry.coord);
+    ok('force 重试落地新坐标（GCJ 纠偏）', /39\.905603°N/.test(afterRetry.coord) && /116\.413642°E/.test(afterRetry.coord), afterRetry.coord);
     await p.close();
   }
 
@@ -175,7 +175,7 @@ window.__geo = { calls: [], nativeCalls: 0, cleared: 0, nativeCb: null, mode: 'n
     await p.evaluate(() => window.__wp.cb({ coords: { latitude: 31.230400, longitude: 121.473700, accuracy: 12, heading: 90 } }));
     await sleep(200);
     const r = await p.evaluate(() => ({ coord: window.__zw.coord, cleared: window.__wp.cleared }));
-    ok('WebView 精点落地', /121\.473700°E/.test(r.coord), r.coord);
+    ok('WebView 精点落地（GCJ 纠偏）', /31\.228458°N/.test(r.coord) && /121\.478223°E/.test(r.coord), r.coord);
     ok('落地后停止 watch', r.cleared >= 1, 'cleared=' + r.cleared);
     await p.close();
   }
