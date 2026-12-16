@@ -27,8 +27,7 @@ npm-debug.log*
 .tmp/
 temp/
 
-# 打包出来的 APK（源码可重建；如需纳入版本管理请移除本行）
-*.apk
+# APK 已纳入版本管理（按版本命名，便于追溯每个交付版本）
 
 # 旧备份
 index.job.bak.html
