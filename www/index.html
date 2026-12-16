@@ -395,6 +395,13 @@
     box-shadow: 0 8px 24px rgba(0,0,0,.35);
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* 快门即时反馈：出图重活挪到下一帧，先闪一下才有「按下去马上有反应」的手感 */
+  #shutterFlash {
+    position: fixed; inset: 0; background: #fff; opacity: 0;
+    pointer-events: none; z-index: 9999; transition: opacity .16s ease-out;
+  }
+  #shutterFlash.on { opacity: .82; transition: none; }
   .recbar {
     position: absolute; top: calc(env(safe-area-inset-top, 0px) + 58px); left: 50%;
     transform: translateX(-50%); z-index: 8; display: none; align-items: center; gap: 7px;
@@ -1821,6 +1828,7 @@
   <div class="exitdlg" id="exitDlg">
     <div class="exittxt">再按一次返回键退出</div>
   </div>
+  <div id="shutterFlash"></div>
   <div class="toast" id="toast"></div>
   <div class="recbar" id="recbar">
     <span class="recdot"></span><span id="rectime">00:00</span>
@@ -1950,9 +1958,11 @@
       quality = QUALITY_CAP[c.quality] === undefined ? 'orig' : c.quality;
       amapKey = c.amapKey || '';
       updateUrl = c.updateUrl || '';
+      invalidateWatermark();
     } catch (e) { /* 首次打开无配置 */ }
   }
   function saveConfig() {
+    invalidateWatermark();
     try {
       const data = { ver: 12, place, line1, line2, coord, unicorn, prjTitle, content, headColor, contentColor, tplId, markStyle, brandText, brandSlogan, promoTitle, bearing, elevation, customTime, antiCode, labels, fields, markScale, markPos, markAlpha, dualShot, exifOn, fingerprintOn, fpQrOn, placeManual, coordManual, placeCoord, nativeZoomPref, mirrorFront, clockOffset, autoClock, quality, amapKey, updateUrl };
       if (logoData) data.logoData = logoData;
@@ -1967,6 +1977,15 @@
     const t = $('toast'); t.textContent = msg; t.classList.add('show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => t.classList.remove('show'), ms || 1800);
+  }
+  // 快门闪光：只做一次 class 切换，浏览器在合成线程上就能画，不等 JS 出图
+  let shutterFlashTimer = null;
+  function flashShutter() {
+    const f = $('shutterFlash');
+    if (!f) return;
+    f.classList.add('on');
+    clearTimeout(shutterFlashTimer);
+    shutterFlashTimer = setTimeout(() => f.classList.remove('on'), 70);
   }
 
   // ===== 云端与账号 =====
@@ -3295,13 +3314,15 @@
 
   // 中国联通官方标志（白底已透明），加载失败时回退到手绘
   const knotImg = new Image();
+  knotImg.onload = () => invalidateWatermark();
   knotImg.src = 'assets/unicom_knot.png';
   const fullLogoImg = new Image();
+  fullLogoImg.onload = () => invalidateWatermark();
   fullLogoImg.src = 'assets/unicom_logo_full.png';
   // 用户自定义 logo
   const customLogoImg = new Image();
   let customLogoReady = false;
-  customLogoImg.onload = () => { customLogoReady = true; };
+  customLogoImg.onload = () => { customLogoReady = true; invalidateWatermark(); };
   function useCustomLogo(dataUrl) {
     if (!dataUrl) { customLogoReady = false; customLogoImg.removeAttribute('src'); return; }
     customLogoImg.src = dataUrl;
@@ -3855,6 +3876,27 @@
     c.restore();
   }
 
+  // ===== 取景器水印缓存 =====
+  // 水印内容精确到秒，配置也只在用户改动时才变，没必要 60fps 每帧重画一遍。
+  // 真机 WebView 软件渲染下，drawMark 里的 clipText(measureText 逐字循环)、shadowBlur、
+  // Logo 图片绘制合计几十毫秒，直接把取景帧率拖到个位数 —— 体感就是「镜头反应慢」。
+  // 这里把水印预画到离屏画布，只有秒数/尺寸/配置变了才重画，每帧只做一次 drawImage。
+  const wmCanvas = document.createElement('canvas');
+  const wmCtx = wmCanvas.getContext('2d');
+  let wmRev = 0, wmKey = '';
+  function invalidateWatermark() { wmRev++; wmKey = ''; }
+  function paintWatermark(cw, ch, d) {
+    const key = cw + 'x' + ch + '|' + Math.floor(d.getTime() / 1000) + '|' + wmRev;
+    if (key !== wmKey) {
+      if (wmCanvas.width !== cw || wmCanvas.height !== ch) { wmCanvas.width = cw; wmCanvas.height = ch; }
+      wmCtx.clearRect(0, 0, cw, ch);
+      drawMark(wmCtx, cw, ch, d);
+      wmKey = key;
+      window.__wmPaints = (window.__wmPaints || 0) + 1;
+    }
+    ctx.drawImage(wmCanvas, 0, 0);
+  }
+
   // 照片编辑：滤镜 + 亮度/对比度/饱和度 + 旋转 + 翻转
   const FILTERS = [
     { id: 'none', name: '原图', css: 'none', sw: 'linear-gradient(135deg,#8ea0b8,#5b6b80)' },
@@ -4069,16 +4111,27 @@
     oc.restore();
   }
 
+  // 画布尺寸缓存：getBoundingClientRect 每帧调用会强制同步布局，在 WebView 上很贵。
+  // 每 20 帧采样一次即可，窗口尺寸/横竖屏变化另有 resize 监听立即更新。
+  let viewW = 0, viewH = 0, rectTick = 0;
+  function measureCanvas(force) {
+    if (!force && rectTick++ % 20 !== 0 && viewW && viewH) return;
+    const r = canvas.getBoundingClientRect();
+    if (r.width && r.height) { viewW = Math.round(r.width); viewH = Math.round(r.height); }
+  }
+  window.addEventListener('resize', () => { measureCanvas(true); invalidateWatermark(); });
+  window.addEventListener('orientationchange', () => setTimeout(() => { measureCanvas(true); invalidateWatermark(); }, 300));
+
   function preview() {
     if (mode === 'video') return;
     if (!source || (source.readyState !== undefined && source.readyState < 2)) return;
     const sw = source.videoWidth || source.naturalWidth;
     const sh = source.videoHeight || source.naturalHeight;
     if (!sw || !sh) return;
-    const r = canvas.getBoundingClientRect();
-    if (!r.width || !r.height) return;
-    const cw = Math.round(r.width), ch = Math.round(r.height);
-    if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+    measureCanvas(false);
+    const cw = viewW, ch = viewH;
+    if (!cw || !ch) return;
+    if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; invalidateWatermark(); }
     const editing = editState.filter !== 'none' || editState.bright || editState.contrast || editState.satur || editState.rotate || editState.flip;
     if (editing) {
       // drawEdited 内部已合并实时滤镜/美颜
@@ -4113,9 +4166,14 @@
         drawFrame(liveCss);
       }
     }
-    drawMark(ctx, cw, ch, currentTime());
+    paintWatermark(cw, ch, currentTime());
   }
-  function loop() { preview(); requestAnimationFrame(loop); }
+  // 取景循环：高刷屏上限制到约 60fps，避免无谓的全尺寸 drawImage 叠水印
+  let lastFrame = 0;
+  function loop(ts) {
+    if (!lastFrame || ts - lastFrame >= 16) { lastFrame = ts; preview(); }
+    requestAnimationFrame(loop);
+  }
   requestAnimationFrame(loop);
 
   // 变焦倍率：只接受 1x 及以上（0.5x 广角靠数码变焦做不出来，会露出黑边，已去掉该档）
@@ -5178,8 +5236,18 @@
     const sh = source.videoHeight || source.naturalHeight;
     if (!sw || !sh) { toast('画面尚未就绪'); return; }
     shooting = true;
+    flashShutter();   // 立刻给反馈，全尺寸出图期间用户不会以为没点上
     // 保险：指纹库异常时不至于永久卡住快门
     setTimeout(() => { shooting = false; }, 4000);
+    // 锁定按下快门这一刻的源和时间；出图重活放到下一帧，先让闪光反馈画出来
+    const src = source, shotAt = currentTime();
+    requestAnimationFrame(() => setTimeout(() => renderShot(src, sw, sh, shotAt), 0));
+  }
+
+  // 真正的出图：全尺寸 canvas + 美颜 + 水印 + 指纹，在快门反馈之后执行
+  let shotT0 = 0;
+  function renderShot(source, sw, sh, shotAt) {
+    const t0 = shotT0 = (window.performance && performance.now) ? performance.now() : Date.now();
     const rot = editState.rotate || 0;
     const ow = rot % 180 ? sh : sw, oh = rot % 180 ? sw : sh;
     const off = document.createElement('canvas'); off.width = ow; off.height = oh;
@@ -5194,20 +5262,37 @@
       const b = BEAUTY_LEVELS[beautyLevel];
       const colorCss = liveCss === 'none' ? '' : liveCss + ' ';
       if (b && b.blur > 0) {
-        oc.filter = colorCss + 'blur(' + (b.blur * Math.max(1, ow / 1000)).toFixed(1) + 'px)';
-        drawRawZoom(oc, source, sw, sh, ow, oh);
-        oc.filter = colorCss || 'none';
-        oc.globalAlpha = b.mix;
-        drawRawZoom(oc, source, sw, sh, ow, oh);
-        oc.globalAlpha = 1;
+        // 模糊层降采样：blur 是逐像素卷积，成本随像素数线性涨。
+        // 全尺寸 1080p/4K 在 WebView 上一张要好几百毫秒；半分辨率不到四分之一，
+        // 放大后视觉半径不变（磨皮糊的是皮肤纹理，看不出细节损失）。
+        const scale = Math.min(1, 960 / Math.max(ow, oh));
+        if (scale < 1) {
+          const bw = Math.max(1, Math.round(ow * scale)), bh = Math.max(1, Math.round(oh * scale));
+          const blurCv = document.createElement('canvas');
+          blurCv.width = bw; blurCv.height = bh;
+          const bc = blurCv.getContext('2d');
+          bc.filter = colorCss + 'blur(' + (b.blur * Math.max(1, bw / 1000)).toFixed(1) + 'px)';
+          drawRawZoom(bc, source, sw, sh, bw, bh);
+          bc.filter = 'none';
+          oc.drawImage(blurCv, 0, 0, ow, oh);
+          oc.globalAlpha = b.mix;
+          drawRawZoom(oc, source, sw, sh, ow, oh);
+          oc.globalAlpha = 1;
+        } else {
+          oc.filter = colorCss + 'blur(' + (b.blur * Math.max(1, ow / 1000)).toFixed(1) + 'px)';
+          drawRawZoom(oc, source, sw, sh, ow, oh);
+          oc.filter = colorCss || 'none';
+          oc.globalAlpha = b.mix;
+          drawRawZoom(oc, source, sw, sh, ow, oh);
+          oc.globalAlpha = 1;
+        }
       } else {
         if (liveCss !== 'none') oc.filter = liveCss;
         drawRawZoom(oc, source, sw, sh, ow, oh);
       }
       oc.filter = 'none';
     }
-    const shotTime = currentTime();
-    const d = shotTime;
+    const d = shotAt;
     // 防伪指纹：先基于「未加水印的画面 + 水印文本」算 SHA-256，
     // 再把指纹写进水印并画二维码 —— 顺序不能反，否则摘要会包含水印自身
     let fp = null;
@@ -5270,6 +5355,7 @@
       deliver(exifUrl, base + '.jpg', 'image/jpeg');
     }
     shooting = false;
+    window.__lastShotMs = shotT0 ? ((window.performance && performance.now) ? performance.now() : Date.now()) - shotT0 : 0;
   }
 
   // 计算 SHA-256 指纹
@@ -6735,6 +6821,8 @@
     get netTimeSrc() { return netTimeSrc; },
     get amapKey() { return amapKey; }, set amapKey(v) { amapKey = v; },
     get updateUrl() { return updateUrl; }, set updateUrl(v) { updateUrl = v; },
+    get wmPaints() { return window.__wmPaints || 0; },
+    get lastShotMs() { return window.__lastShotMs || 0; },
     get appVerCode() { return appVerCode; }, get appVerName() { return appVerName; },
     get upInfo() { return upInfo; },
     get mode() { return mode; },
@@ -6743,6 +6831,7 @@
     get recChunks() { return recChunks.length; },
     shotBaseName,
     drawMark, addExif, parseCoord, geo, currentTime, saveConfig, refreshSheetValues,
+    invalidateWatermark, paintWatermark,
     computeFingerprint, drawFingerprintQR, shot, checkClockSkew, fetchNetMs, restoreSystemClock, reverseGeocode, amapReverse,
     checkUpdate, parseManifest, startDownload, readAppVersion,
     setMode, openVideo, startRecord, stopRecord, pickMime
