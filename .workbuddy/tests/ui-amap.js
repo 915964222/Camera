@@ -87,21 +87,25 @@ let b;
     await p.close();
   }
 
-  // 2. 高德 status=0（key 无效）→ 返回空，走兜底（国外源已被屏蔽，最终空）
+  // 2. 高德 status=0（key 无效）→ 先试官方 all→base，再降级网页版；网页版也没数据才走兜底
   {
     const p = await newPage('invalid', 'bad_key');
     const name = await p.evaluate(() => window.__zw.reverseGeocode(30.27, 120.15));
     ok('高德无效 key 不落地错误地址', !/余杭区/.test(name), name);
-    ok('无效 key 时先试 all 再补试 base', await p.evaluate(() => window.__amap.urls.length === 2 && /extensions=base/.test(window.__amap.urls[1] || '')), await p.evaluate(() => window.__amap.urls.join(' | ')));
+    const rest = await p.evaluate(() => window.__amap.urls.filter(u => /restapi\.amap\.com/.test(u)));
+    ok('无效 key 时先试 all 再补试 base', rest.length === 2 && /extensions=base/.test(rest[1] || ''), rest.join(' | '));
+    ok('官方失败后降级到内置高德网页版', await p.evaluate(() => window.__amap.urls.some(u => /www\.amap\.com\/service\/regeo/.test(u))));
     await p.close();
   }
 
-  // 3. 无 key → 不调高德，直接兜底
+  // 3. 无 key → 不调高德官方接口，改用内置高德网页版（此 mock 未给网页版数据 → 最终兜底源被屏蔽为空）
   {
     const p = await newPage('ok', '');
     const name = await p.evaluate(() => window.__zw.reverseGeocode(30.27, 120.15));
-    ok('无 key 不调高德', await p.evaluate(() => window.__amap.urls.length === 0));
-    ok('无 key 返回空（走兜底源）', name === '', name);
+    const urls = await p.evaluate(() => window.__amap.urls.slice());
+    ok('无 key 不调高德官方接口', !urls.some(u => /restapi\.amap\.com/.test(u)), urls.join(' | '));
+    ok('无 key 走内置高德网页版反查（lon,lat 顺序）', urls.some(u => /www\.amap\.com\/service\/regeo\?longitude=120\.15&latitude=30\.27/.test(u)), urls.join(' | '));
+    ok('无 key 网页版无数据时返回空（走兜底源）', name === '', name);
     await p.close();
   }
 

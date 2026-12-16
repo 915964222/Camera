@@ -378,13 +378,16 @@ public class MainActivity extends BridgeActivity {
             }, "cfg-fetch").start();
         }
 
-        // 通用 HTTP GET 回传 body：高德逆地理编码走这里，绕开 WebView 的跨域/网络栈限制。
+        // 通用 HTTP GET 回传 body：地址反查走这里，绕开 WebView 的跨域/网络栈限制。
         // 回传窗口 window.__amapHttp(body)，失败回传空串；extensions=all 响应含周边 POI/AOI
         // 可能较大，上限放宽到 1MB，连接 4 秒 / 读取 6 秒须小于前端 7 秒等待。
+        // 放行高德官方 Web 服务与高德网页版（无需 Key 的逆地理接口）。
         @JavascriptInterface
         public boolean httpGet(String url) {
             final String u = (url == null ? "" : url.trim());
-            if (!u.startsWith("https://restapi.amap.com/") && !u.startsWith("http://restapi.amap.com/")) {
+            boolean okHost = u.startsWith("https://restapi.amap.com/") || u.startsWith("http://restapi.amap.com/")
+                    || u.startsWith("https://www.amap.com/") || u.startsWith("https://ditu.amap.com/");
+            if (!okHost) {
                 evalJs("window.__amapHttp&&window.__amapHttp('')");
                 return false;
             }
@@ -396,6 +399,9 @@ public class MainActivity extends BridgeActivity {
                     conn.setReadTimeout(6000);
                     conn.setInstanceFollowRedirects(true);
                     conn.setRequestProperty("Cache-Control", "no-cache");
+                    conn.setRequestProperty("Accept", "application/json,text/plain,*/*");
+                    conn.setRequestProperty("User-Agent",
+                            "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36");
                     int code = conn.getResponseCode();
                     if (code == 200) {
                         java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();

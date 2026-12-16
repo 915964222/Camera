@@ -1943,7 +1943,7 @@
   let geoRetryCount = 0, geoRetryTimer = null, geoLastOkAt = 0;   // 自动重试与最近一次成功定位
   let geoManual = false;                                         // 本轮是否用户主动触发（用于失败提示）
   let placeRetryCount = 0, placeRetryTimer = null;                // 地址反查失败后的自动重试
-  let amapKey = '', amapLastErr = '';    // 高德 Web 服务 Key，用于门牌级逆地理编码
+  let amapKey = '', amapLastErr = '';    // 高德 Web 服务 Key（选填，填了楼栋/AOI 更准），不填走内置网页版反查
   // 内置国内升级源：开箱即用，不依赖用户手动填写；也可在设置里改自定义地址
   const DEFAULT_UPDATE_URL = 'https://watermark-cam-update.app.workbuddy.host/version.json?sharecode=QZM4JCRY6A';
   let updateUrl = '';          // 版本清单 URL（在线升级，留空则静默不检查）
@@ -1969,6 +1969,8 @@
   const CFG_KEY = 'zhuangwei_watermark_config';
   // 高德 Web 服务 Key：用于门牌级逆地理编码。存本机配置，不写死在包里
   const AMAP_REGEO = 'https://restapi.amap.com/v3/geocode/regeo';
+  // 高德网页版反查：无需 Key，国内直连，返回省市区 + 最近道路门牌 + 地标描述
+  const AMAP_WEB_REGEO = 'https://www.amap.com/service/regeo';
   function loadConfig() {
     try {
       const c = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
@@ -5785,8 +5787,87 @@
     return toSimp(out.slice(0, 120));
   }
 
+  // 高德网页版逆地理（无需 Key）：www.amap.com/service/regeo?longitude=经度&latitude=纬度
+  // 返回 data{province,city,district,road_list[],hn,pos}：省市区 + 最近道路门牌 + 附近地标
+  async function amapWebReverse(lat, lon) {
+    const url = AMAP_WEB_REGEO + '?longitude=' + lon + '&latitude=' + lat;
+    let text = '';
+    if (window.NativeCloud && window.NativeCloud.httpGet) {
+      text = await new Promise(resolve => {
+        let done = false, to = null;
+        const finish = v => {
+          if (done) return;
+          done = true;
+          if (to) clearTimeout(to);
+          window.__amapHttp = null;
+          resolve(v || '');
+        };
+        window.__amapHttp = v => finish(v);
+        to = setTimeout(() => finish(''), 5000);
+        try {
+          if (!window.NativeCloud.httpGet(url)) finish('');
+        } catch (e) { finish(''); }
+      });
+    } else {
+      // 浏览器里没有原生桥：接口未开 CORS，失败就交给后面的备用源
+      try {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 5000);
+        const r = await fetch(url, { signal: ctl.signal });
+        clearTimeout(timer);
+        if (!r.ok) return '';
+        text = await r.text();
+      } catch (e) { return ''; }
+    }
+    if (!text) return '';
+    try {
+      const j = (typeof text === 'string') ? JSON.parse(text) : text;
+      if (String(j.status) !== '1' || !j.data || String(j.data.result) !== 'true') return '';
+      return pickAmapWebPlace(j.data);
+    } catch (e) { return ''; }
+  }
+
+  // 高德网页版结果 → 完整地址：省市区 + 最近道路门牌 + 附近地标（控制在 120 字内）
+  // 距离阈值 200 米：更远的路不属于这个点，宁可不写也不张冠李戴
+  function pickAmapWebPlace(d) {
+    if (!d) return '';
+    const clean = v => toSimp(String(v == null ? '' : v).trim());
+    const prov = clean(d.province), city = clean(d.city), dist = clean(d.district);
+    const parts = [];
+    const push = v => {
+      v = String(v || '').trim();
+      if (!v) return;
+      if (parts.some(x => x.indexOf(v) >= 0)) return;
+      parts.push(v);
+    };
+    push(prov);
+    if (city && city !== prov) push(city);   // 直辖市 province/city 同名，不重复写
+    push(dist);
+    let out = parts.join('');
+
+    // 最近道路：road_list 按 distance 升序，取 200 米内第一条，拼上 hn（门牌号/门牌段）
+    const roads = Array.isArray(d.road_list) ? d.road_list.slice() : [];
+    roads.sort((a, b) => (parseFloat(a && a.distance) || 1e9) - (parseFloat(b && b.distance) || 1e9));
+    const r0 = roads[0] || null;
+    const d0 = r0 ? parseFloat(r0.distance) : NaN;
+    const rName = r0 ? clean(r0.name) : '';
+    if (rName && (isNaN(d0) || d0 <= 200) && out.indexOf(rName) < 0) {
+      const hn = String(d.hn || '').trim();
+      out += rName + (hn && hn.length <= 12 ? hn : '');
+    }
+
+    // 位置描述：取第一个「在…附近/旁边」或「靠近…」作为地标
+    let mark = '';
+    const pos = String(d.pos || '');
+    const m = pos.match(/在([^,，;；]{1,20}?)(?:附近|旁边)/) || pos.match(/靠近([^,，;；]{1,20}?)(?:路口|附近|旁边)?/);
+    if (m && m[1]) mark = clean(m[1]);
+    if (mark && out.indexOf(mark) < 0) out += (out ? ' · ' : '') + mark + '附近';
+
+    return out ? clean(out).slice(0, 120) : '';
+  }
+
   async function reverseGeocode(lat, lon) {
-    // 1) 高德门牌级：先 all（带 AOI），只有服务端正常应答但拿不到地址时才补试 base
+    // 1) 配了高德 Web 服务 Key：门牌 + AOI 最全；先 all（带 AOI），服务端正常应答但拿不到才补试 base
     if (amapKey) {
       const a1 = await amapReverse(lat, lon, 'all');
       if (a1) return a1;
@@ -5795,7 +5876,10 @@
         if (a2) return a2;
       }
     }
-    // 2) 备用免费源并发：谁先给出可用地址就用谁；若只拿到市区级结果，最多再等 0.7 秒
+    // 2) 内置高德网页版反查：不填 Key 也能拿到省市区+道路门牌+附近地标，国内直连最快
+    const web = await amapWebReverse(lat, lon);
+    if (web) return web;
+    // 3) 备用免费源并发：谁先给出可用地址就用谁；若只拿到市区级结果，最多再等 0.7 秒
     //    看有没有更细的道路门牌，避免被不响应的源拖到 7 秒
     const urls = [
       'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=' + lat + '&lon=' + lon + '&zoom=18&addressdetails=1&accept-language=zh-CN',
@@ -7052,7 +7136,7 @@
     set('valGeo', (geoReady || place || coord)
       ? ('已定位' + (geoAcc ? ' ' + fmtAcc(geoAcc) : '') + (placeManual ? ' · 手填地点' : ''))
       : '点击刷新');
-    set('valAmap', amapKey ? (amapKey.slice(0, 6) + '…已启用') : '未设置');
+    set('valAmap', amapKey ? (amapKey.slice(0, 6) + '…已启用') : '未填 · 用内置网页版反查');
     set('valUpdateUrl', updateUrl ? (updateUrl.replace(/^https?:\/\//, '').slice(0, 26) + (updateUrl.length > 30 ? '…' : '')) : '未设置');
     set('valClock', !clockChecked ? (autoClock ? '联网校准中…' : '未校时')
       : clockOffset ? '已按网络校正 · 点击恢复'
@@ -7227,8 +7311,8 @@
   $('rowGeo').onclick = () => { closeSheet(); geo(true); };
   // 高德 Key：填后自动重新定位一次，让门牌级地址立刻生效
   $('rowAmap').onclick = () => openField('amap', '详细地址服务（高德 Key）', amapKey,
-    '到 高德开放平台 console.amap.com 申请「Web服务」类型 Key（免费）。填一次本机保存，地点栏就会显示街道门牌；留空则退用粗略定位。',
-    '粘贴高德 Web 服务 Key');
+    '不填也能自动获取地址：内置高德网页版反查，给出省市区 + 最近道路门牌 + 附近地标。填了到 console.amap.com 免费申请的「Web服务」Key 后更精确（小区/楼栋级）。',
+    '粘贴高德 Web 服务 Key（可不填）');
   $('rowCheckUpdate').onclick = () => { checkUpdate(true); };
   $('rowUpdateUrl').onclick = () => openField('updateUrl', '在线升级地址', updateUrl,
     '填版本清单 JSON 的地址（https://…/version.json）。留空则不检查更新。清单格式见说明页。',

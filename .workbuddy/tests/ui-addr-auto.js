@@ -133,7 +133,8 @@ window.__T = { urls: [], calls: 0, loc: { lat: 30.2741, lon: 120.1551, acc: 12 }
       return { name, ms: performance.now() - t0, urls: window.__T.urls.slice(), err: window.__zw.amapLastErr };
     });
     ok('高德网络失败时改用备用源得到地址', r.name === '浙江省杭州市拱墅区', r.name);
-    ok('网络失败不再重复请求 base', r.urls.length === 1, r.urls.join(' | '));
+    ok('网络失败不再重复请求 base（官方只请求 1 次）', r.urls.filter(u => /restapi\.amap\.com/.test(u)).length === 1, r.urls.join(' | '));
+    ok('官方失败后还会试一次内置网页版', r.urls.filter(u => /www\.amap\.com\/service\/regeo/.test(u)).length === 1, r.urls.join(' | '));
     ok('备用源在 1.5 秒内返回', r.ms < 1500, Math.round(r.ms) + 'ms');
     ok('错误原因记为 http 超时类', /^(http|timeout)$/.test(r.err), r.err);
     await p.close();

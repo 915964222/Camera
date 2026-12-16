@@ -1,7 +1,7 @@
 {
-  "versionCode": 38,
-  "versionName": "1.9.11",
-  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.11_debug.apk?sharecode=QZM4JCRY6A",
-  "notes": "v1.9.11：修复自动定位不获取地址——地址反查改为高德 all 失败自动降级 base，网络异常不再空等；备用地址源竞速、失败自动后台重试；切回 App 自动补定位补地址；打开地点栏看一眼不再把地址锁成手填。",
-  "size": 4501894
+  "versionCode": 39,
+  "versionName": "1.9.12",
+  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.12_debug.apk?sharecode=QZM4JCRY6A",
+  "notes": "v1.9.12：不填高德 Key 也能自动获取地址——内置高德网页版逆地理反查（省市区+最近道路门牌+附近地标），国内直连最快；填了 Key 的仍优先更精确的小区楼栋地址，失败自动降级网页版。",
+  "size": 4503467
 }
