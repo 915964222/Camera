@@ -1,7 +1,7 @@
 {
-  "versionCode": 36,
-  "versionName": "1.9.9",
-  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.9_debug.apk?sharecode=QZM4JCRY6A",
-  "notes": "v1.9.9：修复视频拍摄保存不下来——录像改为每秒一片直接落盘（不再等录完整段视频转换后过大丢失），修正带编码参数的 MP4 分片被截断损坏的问题，视频按容器类型（MP4/WebM）正确写入系统相册与相册播放。",
-  "size": 4495564
+  "versionCode": 37,
+  "versionName": "1.9.10",
+  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.10_debug.apk?sharecode=QZM4JCRY6A",
+  "notes": "v1.9.10：修复水印地址显示不全与 LOGO 裁切——水印里的地点改为完整地址显示（超宽自动缩字或折行，不再省略号截断）；地址反查补全省市区/街道门牌/小区楼宇（高德扩展 AOI 与兜底源优化）；工程卡片标题栏的联通 LOGO 左侧避开圆角，不再被裁掉。",
+  "size": 4499547
 }

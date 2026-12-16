@@ -3360,6 +3360,37 @@
     return t + '…';
   }
 
+  // 完整排版长文本（地址等）：先略缩字号保单行，缩到下限仍放不下就按字符折行，绝不丢字加省略号。
+  // 返回 { size, lines, lh }，调用后 c.font 停在最后测量的字体上。
+  function fitLines(c, text, maxW, fs, weight, family) {
+    text = String(text == null ? '' : text);
+    const wt = String(weight || 500);
+    const fm = family || '"PingFang SC","Microsoft YaHei",sans-serif';
+    const avail = Math.max(24, maxW);
+    const minFs = Math.max(9, Math.round(fs * 0.78));
+    let size = fs, lines = [text];
+    c.font = wt + ' ' + fs + 'px ' + fm;
+    if (c.measureText(text).width > avail) {
+      let fitted = false;
+      for (let s = fs - 1; s >= minFs; s--) {
+        c.font = wt + ' ' + s + 'px ' + fm;
+        if (c.measureText(text).width <= avail) { size = s; fitted = true; break; }
+      }
+      if (!fitted) {
+        size = minFs;
+        c.font = wt + ' ' + minFs + 'px ' + fm;
+        lines = [];
+        let cur = '';
+        for (const ch of Array.from(text)) {
+          if (cur && c.measureText(cur + ch).width > avail) { lines.push(cur); cur = ch; }
+          else cur += ch;
+        }
+        if (cur) lines.push(cur);
+      }
+    }
+    return { size: size, lines: lines, lh: Math.round(size * 1.32) };
+  }
+
   function fitCover(cw, ch, sw, sh) {
     const s = Math.max(cw / sw, ch / sh), w = sw * s, h = sh * s;
     return { x: (cw - w) / 2, y: (ch - h) / 2, w, h };
@@ -3448,11 +3479,16 @@
     const brandShow = !!(unicorn && brandText);
     const brandH = brandShow ? fs * 1.5 : 0;
     const tagH = (fields.title && prjTitle) ? u * 2.4 : 0;
-    const bh = brandH + rows.length * rowH + u * 0.6;
-    // 宽度按最长一行自适应
-    c.font = '500 ' + fs + 'px "PingFang SC",sans-serif';
+    // 长字段（地址等）完整排版：放不下先缩字，再放不下就折行，绝不省略
+    const maxTextW = Math.max(fs * 6, cw - u * 1.6 - u * 1.0);
+    const plans = rows.map(r => {
+      const txt = String(r[0]).replace(/\s/g, '') + '：' + r[1];
+      const fit = fitLines(c, txt, maxTextW, fs, 500, '"PingFang SC","Microsoft YaHei",sans-serif');
+      const w = Math.max.apply(null, fit.lines.map(t => c.measureText(t).width));
+      return { lines: fit.lines, size: fit.size, lh: fit.lh, w: w, h: Math.max(rowH, fit.lines.length * fit.lh + fs * 0.34) };
+    });
     let textW = 0;
-    rows.forEach(r => { textW = Math.max(textW, c.measureText(String(r[0]).replace(/\s/g, '') + '：' + r[1]).width); });
+    plans.forEach(p => { textW = Math.max(textW, p.w); });
     // 品牌标识：默认画完整横版 LOGO（白字版），自定义 logo 后跟品牌名；按真实宽高排布，避免裁切/压字
     c.font = '600 ' + Math.round(fs * 1.1) + 'px "PingFang SC",sans-serif';
     let sLogo = null, brandW = 0, sKnotH = 0, sKnotW = 0;
@@ -3471,6 +3507,8 @@
         brandW = padL + sKnotW + gap + c.measureText(brandText).width + padR;
       }
     }
+    const rowsTotalH = plans.reduce((s, p) => s + p.h, 0);
+    const bh = brandH + rowsTotalH + u * 0.6;
     const bw = Math.min(cw - u * 1.6, Math.max(textW + u * 1.0, brandW));
     const pos = markAnchor(cw, ch, bw, bh + tagH, u * 1.0);
     const bx = pos.bx, by = pos.by;
@@ -3497,14 +3535,15 @@
       y += brandH;
     }
     // 字段行 + 红色竖条
-    rows.forEach((r, i) => {
-      if (i === 0) { c.fillStyle = headColor; c.fillRect(bx, y, u * 0.28, rowH * rows.length - u * 0.4); }
-      c.fillStyle = '#fff'; c.font = '500 ' + fs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+    plans.forEach((p, i) => {
+      if (i === 0) { c.fillStyle = headColor; c.fillRect(bx, y, u * 0.28, rowsTotalH - u * 0.4); }
+      c.fillStyle = '#fff'; c.font = '500 ' + p.size + 'px "PingFang SC","Microsoft YaHei",sans-serif';
       c.textAlign = 'left'; c.textBaseline = 'middle';
       c.shadowColor = 'rgba(0,0,0,.6)'; c.shadowBlur = 3;
-      c.fillText(clipText(c, r[0].replace(/\s/g, '') + '：' + r[1], bw - u * 0.8), bx + u * 0.5, y + rowH / 2);
+      let ty = y + (p.h - p.lines.length * p.lh) / 2;
+      p.lines.forEach(t => { c.fillText(t, bx + u * 0.5, ty + p.lh / 2); ty += p.lh; });
       c.shadowBlur = 0;
-      y += rowH;
+      y += p.h;
     });
     c.restore();
   }
@@ -3539,13 +3578,17 @@
     // 标题标签（若有）占位高度
     const tagH = (fields.title && prjTitle) ? u * 2.4 : 0;
     const padX = u * 1.0;
-    // 卡片宽度按最长一行自适应，不再撑满画面
-    c.font = '500 ' + bigFs + 'px "PingFang SC",sans-serif';
+    const maxInnerW = Math.max(bigFs, (cw - u * 1.6) - padX * 2);
+    // 每行完整排版（长地址自动折行，不省略），卡片宽度按最长行自适应
+    const plans = rows.map(t => {
+      const fit = fitLines(c, t, maxInnerW - u * 0.6, bigFs, 500, '"PingFang SC","Microsoft YaHei",sans-serif');
+      const w = Math.max.apply(null, fit.lines.map(x => c.measureText(x).width));
+      return { lines: fit.lines, size: fit.size, lh: fit.lh, w: w, h: Math.max(lineH, fit.lines.length * fit.lh + bigFs * 0.34) };
+    });
     let textW = 0;
-    rows.forEach(t => { textW = Math.max(textW, c.measureText(t).width); });
+    plans.forEach(p => { textW = Math.max(textW, p.w); });
     c.font = '600 ' + Math.round(bigFs * 1.05) + 'px "PingFang SC",sans-serif';
     // 品牌区：优先完整横版 LOGO（白字版），按卡片可用宽度等比缩放，绝不裁切
-    const maxInnerW = Math.max(bigFs, (cw - u * 1.6) - padX * 2);
     let brandMap = null, brandW = 0;
     if (unicorn) {
       const pick = logoPick(true);
@@ -3560,7 +3603,8 @@
     }
     const contentW = Math.max(textW + u * 0.7, brandW);
     const bw = Math.min(cw - u * 1.6, contentW + padX * 2);
-    const bh = logoH + gap + rows.length * lineH + u * 0.7;
+    const rowsTotalH = plans.reduce((s, p) => s + p.h, 0);
+    const bh = logoH + gap + rowsTotalH + u * 0.7;
     const pos = markAnchor(cw, ch, bw, bh + tagH, u * 1.0);
     const bx = pos.bx, by = pos.by;
 
@@ -3593,13 +3637,13 @@
     }
     let y = by + logoH + gap;
     // 黄色竖条 + 大字字段
-    c.fillStyle = '#ffd34d'; c.fillRect(bx + padX, y + lineH * 0.12, u * 0.2, rows.length * lineH - u * 0.3);
-    rows.forEach(t => {
+    c.fillStyle = '#ffd34d'; c.fillRect(bx + padX, y + lineH * 0.12, u * 0.2, rowsTotalH - u * 0.3);
+    plans.forEach(p => {
       c.fillStyle = '#fff'; c.textAlign = 'left'; c.textBaseline = 'middle';
-      c.font = '500 ' + bigFs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
-      const txt = clipText(c, t, bw - padX * 2 - u * 0.6);
-      c.fillText(txt, bx + padX + u * 0.6, y + lineH / 2);
-      y += lineH;
+      c.font = '500 ' + p.size + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+      let ty = y + (p.h - p.lines.length * p.lh) / 2;
+      p.lines.forEach(t => { c.fillText(t, bx + padX + u * 0.6, ty + p.lh / 2); ty += p.lh; });
+      y += p.h;
     });
     c.restore();
   }
@@ -3617,14 +3661,22 @@
     if (fields.wind && windSpeed) fieldRows.push({ t: labels.wind + '：' + windSpeed, bar: '#ffd34d' });
     if (fields.lunar && lunarText(d)) fieldRows.push({ t: labels.lunar + '：' + lunarText(d), bar: '#ffd34d' });
     if (fields.festival && festivalText(d)) fieldRows.push({ t: labels.festival + '：' + festivalText(d), bar: '#e60012' });
-    if (fields.place && place) fieldRows.push({ t: labels.place + '：' + shortAddr(place, 40), bar: '#e60012' });
+    if (fields.place && place) fieldRows.push({ t: labels.place + '：' + place, bar: '#e60012' });
     if (fields.elevation && elevation) fieldRows.push({ t: labels.elevation + '：' + elevation, bar: '#e60012' });
     if (fields.anti && currentAntiCode()) fieldRows.push({ t: labels.anti + '：' + currentAntiCode(), bar: '#ffd34d' });
     if (fields.coord && coord) fieldRows.push({ t: labels.coord + '：' + coord, bar: '#e60012' });
-    // 宽度按最长一行自适应
-    c.font = '500 ' + Math.round(fs * 0.82) + 'px "PingFang SC",sans-serif';
+    // 字段完整排版（长地址折行不省略），宽度按最长一行自适应
+    const padX = u * 0.8;
+    const fieldFs = Math.round(fs * 0.82);
+    const maxFieldW = Math.max(fs * 4, (cw - u * 1.6) - padX * 2 - u * 0.45);
+    const fPlans = fieldRows.map(r => {
+      const fit = fitLines(c, r.t, maxFieldW, fieldFs, 500, '"PingFang SC","Microsoft YaHei",sans-serif');
+      const w = Math.max.apply(null, fit.lines.map(x => c.measureText(x).width));
+      return { t: r.t, bar: r.bar, lines: fit.lines, size: fit.size, lh: fit.lh, w: w, h: Math.max(lineH, fit.lines.length * fit.lh + fs * 0.3) };
+    });
     let fieldW = 0;
-    fieldRows.forEach(r => { fieldW = Math.max(fieldW, c.measureText(r.t).width); });
+    fPlans.forEach(p => { fieldW = Math.max(fieldW, p.w); });
+    const fieldsTotalH = fPlans.reduce((s, p) => s + p.h, 0);
     c.font = '700 ' + Math.round(fs * 1.05) + 'px "PingFang SC",sans-serif';
     const brandNameW = c.measureText(brandText).width;
     c.font = '400 ' + Math.round(fs * 0.55) + 'px "PingFang SC",sans-serif';
@@ -3646,11 +3698,10 @@
     c.font = '600 ' + Math.round(fs * 0.95) + 'px "PingFang SC",sans-serif';
     const promoW = promoTitle ? c.measureText(promoTitle).width : 0;
     const tagH = (fields.title && prjTitle) ? u * 2.4 : 0;
-    const bh = logoH + (promoTitle ? titleH : 0) + fieldRows.length * lineH + u * 0.4;
-    const bw = Math.min(cw - u * 1.6, Math.max(fieldW + u * 1.3, logoNeed, promoW + u * 1.6));
+    const bh = logoH + (promoTitle ? titleH : 0) + fieldsTotalH + u * 0.4;
+    const bw = Math.min(cw - u * 1.6, Math.max(fieldW + u * 1.6, logoNeed, promoW + u * 1.6));
     const pos = markAnchor(cw, ch, bw, bh + tagH, u * 1.0);
     const bx = pos.bx, by = pos.by;
-    const padX = u * 0.8;
 
     c.save();
     c.shadowColor = 'rgba(0,0,0,.4)'; c.shadowBlur = u * 0.7; c.shadowOffsetY = u * 0.15;
@@ -3720,12 +3771,14 @@
     }
 
     // 字段行 + 彩色竖条
-    fieldRows.forEach(r => {
-      c.fillStyle = r.bar; c.fillRect(bx + padX, y + lineH * 0.2, u * 0.16, lineH * 0.6);
+    fPlans.forEach(p => {
+      const ty0 = y + (p.h - p.lines.length * p.lh) / 2;
+      const firstCy = ty0 + p.lh / 2;
+      c.fillStyle = p.bar; c.fillRect(bx + padX, firstCy - p.lh * 0.3, u * 0.16, p.lh * 0.6);
       c.fillStyle = '#fff'; c.textAlign = 'left'; c.textBaseline = 'middle';
-      c.font = '500 ' + Math.round(fs * 0.82) + 'px "PingFang SC","Microsoft YaHei",sans-serif';
-      c.fillText(clipText(c, r.t, bw - padX * 2 - u * 0.5), bx + padX + u * 0.45, y + lineH / 2);
-      y += lineH;
+      c.font = '500 ' + p.size + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+      p.lines.forEach((t, i) => { c.fillText(t, bx + padX + u * 0.45, ty0 + p.lh / 2 + i * p.lh); });
+      y += p.h;
     });
     c.restore();
   }
@@ -3758,9 +3811,6 @@
     const weatherTxt = fields.weather ? (weather || '—') : '';
     const wtxt = [weekTxt, weatherTxt].filter(Boolean).join('  ');
     const hasWtxt = !!wtxt;
-    // 竖条高度：日期行 + 星期天气行（后者可关闭）
-    const subH = midFs * 1.25 * (hasWtxt ? 1 : 0);
-    const barH = bigFs * 1.02 + subH + midFs * 0.5;
 
     c.save();
     c.textBaseline = 'middle';
@@ -3772,10 +3822,6 @@
     // 右列（日期 / 星期天气）需要的宽度
     c.font = '600 ' + midFs + 'px "PingFang SC",sans-serif';
     const rightW = Math.max(c.measureText(dateStr2).width, c.measureText(wtxt).width);
-    // 地点行宽度（左对齐在大时间起点，右下角锚定时以最长行为准）
-    const placeText = shortAddr(place, 40);
-    c.font = '500 ' + smallFs + 'px "PingFang SC",sans-serif';
-    const placeW = placeText ? c.measureText(placeText).width : 0;
     const topW = timeW + u * 0.22 + u * 0.35 + u * 0.5 + rightW;
     // 标题标签画在时间上方，其高度需计入整块高度
     const showTag = fields.title && !!prjTitle;
@@ -3787,20 +3833,18 @@
     }
     const tagH = showTag ? u * 1.9 : 0;
     const tagGap = showTag ? u * 0.55 : 0;
-    const elevH = (fields.elevation && elevation) ? smallFs * 1.35 : 0;
-    const antiH = (fields.anti && currentAntiCode()) ? smallFs * 1.35 : 0;
-    // 附加行：农历 / 节日 / 湿度 / 风速
-    const extraLines = [];
-    if (fields.lunar && lunarText(d)) extraLines.push({ t: labels.lunar.replace(/\s/g, '') + '：' + lunarText(d), bold: false });
-    if (fields.festival && festivalText(d)) extraLines.push({ t: labels.festival.replace(/\s/g, '') + '：' + festivalText(d), bold: false });
-    if (fields.humidity && humidity) extraLines.push({ t: labels.humidity.replace(/\s/g, '') + '：' + humidity, bold: false });
-    if (fields.wind && windSpeed) extraLines.push({ t: labels.wind.replace(/\s/g, '') + '：' + windSpeed, bold: false });
-    const extraH = extraLines.length * smallFs * 1.35;
-    let bh = tagH + tagGap + bigFs * 1.15 + midFs * 1.75 + smallFs * 1.5 + elevH + extraH + antiH;
+    // 满宽：地址按完整显示缩字/折行，整块宽度不超过画面可用宽度
+    const maxW = Math.max(smallFs * 8, cw - u * 1.2);
+    const mkBaseH = () => {
+      const subH0 = midFs * 1.25 * (hasWtxt ? 1 : 0);
+      const elevH0 = (fields.elevation && elevation) ? smallFs * 1.35 : 0;
+      const antiH0 = (fields.anti && currentAntiCode()) ? smallFs * 1.35 : 0;
+      return tagH + tagGap + bigFs * 1.15 + subH0 + smallFs * 1.5 + elevH0 + antiH0;
+    };
+    let bh = mkBaseH();
     // 横屏时整块容易超出画面，按可用宽度等比收敛
-    let bw = Math.max(topW, placeW);
-    const maxW = cw - u * 1.2;
     let timeW2 = timeW;
+    let bw = Math.max(topW, tagW);
     if (bw > maxW) {
       const kk = maxW / bw;
       bigFs = Math.round(bigFs * kk);
@@ -3811,9 +3855,30 @@
       c.font = '400 ' + midFs + 'px "PingFang SC",sans-serif';
       const r2 = Math.max(c.measureText(dateStr2).width, c.measureText(wtxt).width);
       bw = Math.min(maxW, timeW2 + u * 0.22 + u * 0.35 + u * 0.5 + r2);
-      bh = tagH + tagGap + bigFs * 1.15 + midFs * 1.75 + smallFs * 1.5 + elevH + extraH + antiH;
+      if (tagW) bw = Math.max(bw, Math.min(maxW, tagW));
+      bh = mkBaseH();
     }
-    if (tagW) bw = Math.max(bw, Math.min(maxW, tagW));
+    const subH = midFs * 1.25 * (hasWtxt ? 1 : 0);
+    const barH = bigFs * 1.02 + subH + midFs * 0.5;
+    const elevH = (fields.elevation && elevation) ? smallFs * 1.35 : 0;
+    const antiH = (fields.anti && currentAntiCode()) ? smallFs * 1.35 : 0;
+    // 附加行：农历 / 节日 / 湿度 / 风速
+    const extraLines = [];
+    if (fields.lunar && lunarText(d)) extraLines.push({ t: labels.lunar.replace(/\s/g, '') + '：' + lunarText(d), bold: false });
+    if (fields.festival && festivalText(d)) extraLines.push({ t: labels.festival.replace(/\s/g, '') + '：' + festivalText(d), bold: false });
+    if (fields.humidity && humidity) extraLines.push({ t: labels.humidity.replace(/\s/g, '') + '：' + humidity, bold: false });
+    if (fields.wind && windSpeed) extraLines.push({ t: labels.wind.replace(/\s/g, '') + '：' + windSpeed, bold: false });
+    const extraH = extraLines.length * smallFs * 1.35;
+    bh += extraH;
+    // 地点：完整显示（长地址自动缩字/折行），不再截断
+    const placeFit = (fields.place && place) ? fitLines(c, place, maxW, smallFs, 500, '"PingFang SC",sans-serif') : null;
+    let placeW = 0, placeExtra = 0;
+    if (placeFit) {
+      placeW = Math.max.apply(null, placeFit.lines.map(t => c.measureText(t).width));
+      placeExtra = (placeFit.lines.length - 1) * placeFit.lh;
+      bh += placeExtra;
+    }
+    bw = Math.max(bw, Math.min(maxW, placeW));
     const pos = markAnchor(cw, ch, bw, bh, u * 1.2);
     const bx = pos.bx;
     let by = pos.by;
@@ -3848,13 +3913,14 @@
     c.fillText(dateStr2, barX + u * 0.5, y);
     if (hasWtxt) { y += midFs * 1.25; c.fillText(wtxt, barX + u * 0.5, y); }
     c.shadowBlur = 0;
-    // 地点：整块随锚点排布，宽度按最长行收敛
-    if (fields.place && place) {
+    // 地点：整块随锚点排布，长地址折行完整显示
+    if (fields.place && place && placeFit) {
       y += smallFs * 1.35;
-      c.font = '500 ' + smallFs + 'px "PingFang SC",sans-serif';
-      c.shadowColor = 'rgba(0,0,0,.6)'; c.shadowBlur = smallFs * 0.4;
-      c.fillText(clipText(c, placeText, bw), bx, y);
+      c.font = '500 ' + placeFit.size + 'px "PingFang SC",sans-serif';
+      c.shadowColor = 'rgba(0,0,0,.6)'; c.shadowBlur = placeFit.size * 0.4;
+      placeFit.lines.forEach((t, i) => { c.fillText(t, bx, y + i * placeFit.lh); });
       c.shadowBlur = 0;
+      y += placeExtra;
     }
     // 海拔：接在地点下一行
     if (fields.elevation && elevation) {
@@ -3893,14 +3959,22 @@
     const hasBrand = unicorn;
     const showHead = hasTitle || hasBrand;
     const headH2 = showHead ? headH : 0;
-    const bh = headH2 + contentH + rows.length * rowH + u * 0.6;
     // 宽度按最长内容行自适应
     c.font = '500 ' + fs + 'px "PingFang SC",sans-serif';
     let labelW = 0;
     rows.forEach(r => { labelW = Math.max(labelW, c.measureText(r[0] + '：').width); });
     labelW = Math.min(labelW, cw * 0.34);
+    // 长值（地址等）完整排版：先缩字、再折行，不省略
+    const valMaxW = Math.max(fs * 4, (cw - u * 1.6) - padX * 2 - labelW - fs * 0.5);
+    const plans = rows.map(r => {
+      const fit = fitLines(c, String(r[1]), valMaxW, fs, 500, '"PingFang SC","Microsoft YaHei",sans-serif');
+      const w = Math.max.apply(null, fit.lines.map(t => c.measureText(t).width));
+      return { r: r, lines: fit.lines, size: fit.size, lh: fit.lh, w: w, h: Math.max(rowH, fit.lines.length * fit.lh + fs * 0.34) };
+    });
     let valW = 0;
-    rows.forEach(r => { valW = Math.max(valW, c.measureText(String(r[1])).width); });
+    plans.forEach(p => { valW = Math.max(valW, p.w); });
+    const rowsTotalH = plans.reduce((s, p) => s + p.h, 0);
+    const bh = headH2 + contentH + rowsTotalH + u * 0.6;
     c.font = '600 ' + Math.round(fs * 1.15) + 'px "PingFang SC",sans-serif';
     const titleW = hasTitle ? c.measureText(prjTitle).width : 0;
     c.font = '500 ' + fs + 'px "PingFang SC",sans-serif';
@@ -3911,14 +3985,15 @@
     const brandPick = hasBrand ? logoPick(false) : null;
     const maxBrandW = (cw - u * 1.6) * 0.46;   // 给标题留出空间
     let brandMap = null, brandW = 0;
+    const brandInset = u * 0.62;   // 左侧给圆角留位，红结不再被卡片圆角裁掉
     if (hasBrand) {
       if (brandPick) {
-        const box = fitLogo(brandPick.img, Math.max(fs, maxBrandW - fs * 0.7), headH * (brandPick.custom ? 0.58 : 0.64));
+        const box = fitLogo(brandPick.img, Math.max(fs, maxBrandW - brandInset - fs * 0.7), headH * (brandPick.custom ? 0.58 : 0.66));
         brandMap = { img: brandPick.img, custom: brandPick.custom, w: box.w, h: box.h };
-        brandW = box.w + fs * 0.7;
+        brandW = brandInset + box.w + fs * 0.6;
       } else {
         c.font = '600 ' + Math.round(fs * 0.62) + 'px "PingFang SC",sans-serif';
-        brandW = fs * 0.35 + knotH * KNOT_ASPECT + fs * 0.22 + c.measureText(brandText).width + fs * 0.35;
+        brandW = brandInset + knotH * KNOT_ASPECT + fs * 0.22 + c.measureText(brandText).width + fs * 0.35;
       }
     }
     c.font = '500 ' + fs + 'px "PingFang SC",sans-serif';
@@ -3944,13 +4019,13 @@
         c.fillStyle = '#fff';
         c.fillRect(bx, by, brandW, headH);
         if (brandMap) {
-          c.drawImage(brandMap.img, bx + (brandW - brandMap.w) / 2, by + (headH - brandMap.h) / 2, brandMap.w, brandMap.h);
+          c.drawImage(brandMap.img, bx + brandInset, by + (headH - brandMap.h) / 2, brandMap.w, brandMap.h);
         } else {
           const kw = knotH * KNOT_ASPECT;
-          drawKnot(c, bx + fs * 0.35 + kw / 2, by + headH / 2, knotH * 0.62);
+          drawKnot(c, bx + brandInset + kw / 2, by + headH / 2, knotH * 0.62);
           c.fillStyle = '#e60012'; c.font = '600 ' + Math.round(fs * 0.62) + 'px "PingFang SC",sans-serif';
           c.textAlign = 'left'; c.textBaseline = 'middle';
-          c.fillText(brandText, bx + fs * 0.35 + kw + fs * 0.22, by + headH / 2);
+          c.fillText(brandText, bx + brandInset + kw + fs * 0.22, by + headH / 2);
         }
       }
       // 标题：在品牌块右侧剩余区域内居中，不压品牌块
@@ -3975,13 +4050,15 @@
       y += contentH;
     }
     // 信息行（labelW 已在上面按最长标签算好）
-    rows.forEach((r, i) => {
-      if (i % 2 === 1) { c.fillStyle = 'rgba(230,235,242,.7)'; c.fillRect(bx, y, bw, rowH); }
-      c.fillStyle = '#1a1a1a'; c.font = '500 ' + fs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
-      c.textAlign = 'left'; c.textBaseline = 'middle';
-      c.fillText(r[0] + '：', bx + padX, y + rowH / 2);
-      c.fillText(clipText(c, String(r[1]), bw - padX * 2 - labelW - fs * 0.5), bx + padX + labelW + fs * 0.5, y + rowH / 2);
-      y += rowH;
+    plans.forEach((p, i) => {
+      if (i % 2 === 1) { c.fillStyle = 'rgba(230,235,242,.7)'; c.fillRect(bx, y, bw, p.h); }
+      c.fillStyle = '#1a1a1a'; c.textAlign = 'left'; c.textBaseline = 'middle';
+      const ty = y + (p.h - p.lines.length * p.lh) / 2;
+      c.font = '500 ' + fs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+      c.fillText(p.r[0] + '：', bx + padX, ty + p.lh / 2);
+      c.font = '500 ' + p.size + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+      p.lines.forEach((t, k) => c.fillText(t, bx + padX + labelW + fs * 0.5, ty + p.lh / 2 + k * p.lh));
+      y += p.h;
     });
     c.restore();
   }
@@ -4004,7 +4081,7 @@
     const bigFs = Math.round(fs * 2.35);
     const smallFs = Math.round(fs * 0.88);
     const hasBrand = !!(unicorn && brandText);
-    const addr = (fields.place && place) ? shortAddr(place, 40) : '';
+    const addr = (fields.place && place) ? place : '';
     const dateTxt = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
     const weekTxt = fields.week ? weekStr(d) : '';
     const leftLine = dateTxt + (weekTxt ? '  ' + weekTxt : '');
@@ -4048,7 +4125,10 @@
     }
     // 地点
     const placeFs = Math.round(fs * 1.12);
-    const placeLH = addr ? placeFs * 1.42 : 0;
+    // 地址完整显示：超宽先缩字，再不行折行，不省略
+    const placeFit = addr ? fitLines(c, addr, rightMaxW, placeFs, 600, '"PingFang SC","Microsoft YaHei",sans-serif') : null;
+    const placeLH = placeFit ? placeFit.lh : 0;
+    const placeH = placeFit ? (placeFit.lines.length * placeFit.lh + placeFs * 0.14) : 0;
     // 补充字段自动换行
     const metaFs = Math.round(fs * 0.88);
     const metaLH = metaFs * 1.45;
@@ -4063,7 +4143,7 @@
       });
       if (curLine) metaLines.push(curLine);
     }
-    const rightH = (hasBrand ? brandH : 0) + placeLH + metaLines.length * metaLH;
+    const rightH = (hasBrand ? brandH : 0) + placeH + metaLines.length * metaLH;
     const innerH = Math.max(leftH, rightH, fs * 1.3);
     const bh = padY * 2 + innerH;
     const pos = markAnchor(cw, ch, bw, bh + tagH, u * 1.0);
@@ -4123,11 +4203,11 @@
         }
         y += brandH;
       }
-      if (addr) {
+      if (placeFit) {
         c.fillStyle = '#fff'; c.textAlign = 'left'; c.textBaseline = 'middle';
-        c.font = '600 ' + placeFs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
-        c.fillText(clipLine(c, addr, rightMaxW), rx, y + placeLH * 0.55);
-        y += placeLH;
+        c.font = '600 ' + placeFit.size + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+        placeFit.lines.forEach((t, i) => { c.fillText(t, rx, y + placeFs * 0.55 + i * placeFit.lh); });
+        y += placeH;
       }
       if (metaLines.length) {
         c.fillStyle = 'rgba(255,255,255,.86)';
@@ -4155,24 +4235,23 @@
     const hasContent = !!(fields.content && content);
     const contentH = hasContent ? fs * 2.0 : 0;
     const cells = rows.filter(r => !(showTime && r[0] === labels.time));
-    const cols = cells.length > 1 ? 2 : 1;
     const cellGap = u * 0.45;
-    const cellH = fs * 2.15;
     const cellPadX = u * 0.45;
-    const cellRows = cells.length ? Math.ceil(cells.length / cols) : 0;
     const labelFs = Math.max(8, Math.round(fs * 0.72));
     const valFs = Math.round(fs * 0.98);
+    const valFamily = '"PingFang SC","Microsoft YaHei",sans-serif';
     const dateTxt = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
-    // 宽度测算
+    // 先按单行自然宽度估算卡片宽度
     let maxCellW = 0;
     cells.forEach(r => {
       c.font = '500 ' + labelFs + 'px "PingFang SC",sans-serif';
       const lw = c.measureText(k0(r[0])).width;
-      c.font = '600 ' + valFs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+      c.font = '600 ' + valFs + 'px ' + valFamily;
       const vw = c.measureText(String(r[1])).width;
       maxCellW = Math.max(maxCellW, lw, Math.min(vw, cw * 0.62));
     });
-    const cellAreaNeed = cols === 2 ? (maxCellW + cellPadX * 2) * 2 + cellGap : (maxCellW + cellPadX * 2);
+    const cols0 = cells.length > 1 ? 2 : 1;
+    const cellAreaNeed = cols0 * (maxCellW + cellPadX * 2) + (cols0 === 2 ? cellGap : 0);
     let headNeed = 0;
     if (hasTitle) {
       c.font = '700 ' + Math.round(fs * 1.25) + 'px "PingFang SC",sans-serif';
@@ -4191,8 +4270,32 @@
       contentNeed = c.measureText(k0(labels.content) + '：' + content).width + u * 0.8;
     }
     const bw = Math.min(cw - u * 1.6, Math.max(fs * 15, cellAreaNeed + padX * 2, headNeed + padX * 2, timeNeed + padX * 2, contentNeed + padX * 2));
-    const innerX = 0; // 占位，绘制前按实际 bx 计算
-    const bh = padY * 2 + headH + timeH + (hasContent ? contentH + u * 0.3 : 0) + cellRows * cellH + Math.max(0, cellRows - 1) * cellGap;
+    const innerW = bw - padX * 2;
+    const colW = (innerW - cellGap) / 2;
+    // 字段完整排版：地点独占整行；其他字段单行放不下半栏时也独占整行，仍放不下再折行，不省略
+    const plans = cells.map(r => {
+      const val = String(r[1]);
+      const isPlace = k0(r[0]) === k0(labels.place);
+      c.font = '600 ' + valFs + 'px ' + valFamily;
+      const natural = c.measureText(val).width;
+      const wide = isPlace || (cols0 === 2 && natural > (colW - cellPadX * 2));
+      const availTxt = Math.max(fs * 4, (wide ? innerW : (cols0 === 2 ? colW : innerW)) - cellPadX * 2);
+      const fit = fitLines(c, val, availTxt, valFs, 600, valFamily);
+      const single = fit.lines.length === 1;
+      const h = single ? fs * 2.15 : Math.max(fs * 2.15, labelFs * 1.8 + fit.lines.length * fit.lh + fs * 0.3);
+      return { r: r, lines: fit.lines, size: fit.size, lh: fit.lh, h: h, wide: wide };
+    });
+    // 逐行排布：通栏项独占一行，其余两列并排
+    const gridRows = [];
+    let curRow = [];
+    plans.forEach(p => {
+      if (p.wide) { if (curRow.length) { gridRows.push(curRow); curRow = []; } gridRows.push([p]); }
+      else { curRow.push(p); if (curRow.length === 2) { gridRows.push(curRow); curRow = []; } }
+    });
+    if (curRow.length) gridRows.push(curRow);
+    gridRows.forEach(row => { row.h = Math.max.apply(null, row.map(p => p.h)); });
+    const cellsH = gridRows.reduce((s, row) => s + row.h, 0) + Math.max(0, gridRows.length - 1) * cellGap;
+    const bh = padY * 2 + headH + timeH + (hasContent ? contentH + u * 0.3 : 0) + cellsH;
     const pos = markAnchor(cw, ch, bw, bh, u * 1.0);
     const bx = pos.bx, by = pos.by;
     // 白底卡片 + 顶部色条
@@ -4241,7 +4344,6 @@
       y += timeH;
     }
     const innerX2 = bx + padX;
-    const innerW = bw - padX * 2;
     if (hasContent) {
       c.save();
       c.globalAlpha = 0.1; c.fillStyle = headColor;
@@ -4252,23 +4354,31 @@
       c.fillText(clipLine(c, k0(labels.content) + '：' + content, innerW - u * 0.5), innerX2 + u * 0.3, y + contentH / 2);
       y += contentH + u * 0.3;
     }
-    const colW = (innerW - cellGap) / 2;
-    cells.forEach((r, i) => {
-      const row = Math.floor(i / cols), col = i % cols;
-      const lastOdd = (cols === 2 && i === cells.length - 1 && cells.length % 2 === 1);
-      const cwCell = lastOdd ? innerW : (cols === 2 ? colW : innerW);
-      const cx = innerX2 + (lastOdd ? 0 : col * (colW + cellGap));
-      const cyy = y + row * (cellH + cellGap);
-      c.fillStyle = 'rgba(15,23,42,.055)';
-      c.beginPath(); c.roundRect ? c.roundRect(cx, cyy, cwCell, cellH, u * 0.28) : c.rect(cx, cyy, cwCell, cellH); c.fill();
-      c.textAlign = 'left'; c.textBaseline = 'middle';
-      c.fillStyle = '#7a8494'; c.font = '500 ' + labelFs + 'px "PingFang SC",sans-serif';
-      c.fillText(clipLine(c, k0(r[0]), cwCell - cellPadX * 2), cx + cellPadX, cyy + cellH * 0.28);
-      c.fillStyle = '#1a1a1a'; c.font = '600 ' + valFs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
-      c.fillText(clipLine(c, String(r[1]), cwCell - cellPadX * 2), cx + cellPadX, cyy + cellH * 0.70);
+    let gy = y;
+    gridRows.forEach(row => {
+      row.forEach((p, idx) => {
+        const cwCell = row.length === 1 ? innerW : colW;
+        const cx = row.length === 1 ? innerX2 : (idx === 0 ? innerX2 : innerX2 + colW + cellGap);
+        const cyy = gy;
+        c.fillStyle = 'rgba(15,23,42,.055)';
+        c.beginPath(); c.roundRect ? c.roundRect(cx, cyy, cwCell, row.h, u * 0.28) : c.rect(cx, cyy, cwCell, row.h); c.fill();
+        c.textAlign = 'left'; c.textBaseline = 'middle';
+        const single = p.lines.length === 1;
+        c.fillStyle = '#7a8494'; c.font = '500 ' + labelFs + 'px "PingFang SC",sans-serif';
+        c.fillText(clipLine(c, k0(p.r[0]), cwCell - cellPadX * 2), cx + cellPadX, single ? cyy + row.h * 0.28 : cyy + labelFs * 1.15);
+        c.fillStyle = '#1a1a1a'; c.font = '600 ' + p.size + 'px ' + valFamily;
+        if (single) {
+          c.fillText(p.lines[0], cx + cellPadX, cyy + row.h * 0.70);
+        } else {
+          const vy0 = cyy + labelFs * 1.8 + p.lh / 2;
+          p.lines.forEach((t, k) => c.fillText(t, cx + cellPadX, vy0 + k * p.lh));
+        }
+      });
+      gy += row.h + cellGap;
     });
     c.restore();
   }
+
 
   // 胶囊标签风格：圆角胶囊流式排布，品牌 / 标题 / 时间用强调色，其余半透明深色
   function drawCapsule(c, cw, ch, d, rows, u, fs) {
@@ -4279,6 +4389,20 @@
     const gap = u * 0.42;
     const maxW = Math.max(pfs * 10, cw - u * 1.6);
     const toks = [];
+    const inkMaxW = Math.max(pfs * 4, maxW - padH * 2);
+    // 文字胶囊：单行放得下就一枚；超长（完整地址等）拆成多枚胶囊流式换行，完整显示不截断
+    const pushTextTok = (text, kind, weight) => {
+      const wt = weight || 600;
+      const fm = '"PingFang SC","Microsoft YaHei",sans-serif';
+      c.font = wt + ' ' + pfs + 'px ' + fm;
+      const fullW = c.measureText(text).width + padH * 2;
+      if (fullW <= maxW) { toks.push({ kind: kind, text: text, w: Math.max(pfs * 2, fullW) }); return; }
+      const fit = fitLines(c, text, inkMaxW, pfs, wt, fm);
+      fit.lines.forEach(ln => {
+        c.font = wt + ' ' + fit.size + 'px ' + fm;
+        toks.push({ kind: kind, text: ln, size: fit.size, w: Math.min(maxW, Math.max(pfs * 2, c.measureText(ln).width + padH * 2)) });
+      });
+    };
     // 品牌胶囊：白底 + 深色 LOGO
     if (unicorn && brandText) {
       const pick = logoPick(false);
@@ -4298,20 +4422,12 @@
       }
       toks.push({ kind: 'brand', w: Math.min(maxW, tw), logo: logoBox, customText: !!(logoBox && pick.custom) });
     }
-    if (fields.title && prjTitle) {
-      c.font = '600 ' + pfs + 'px "PingFang SC",sans-serif';
-      toks.push({ kind: 'title', text: prjTitle, w: Math.min(maxW, c.measureText(prjTitle).width + padH * 2) });
-    }
-    if (fields.content && content) {
-      const t = k0(labels.content) + '：' + content;
-      c.font = '600 ' + pfs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
-      toks.push({ kind: 'content', text: t, w: Math.min(maxW, c.measureText(t).width + padH * 2) });
-    }
+    if (fields.title && prjTitle) pushTextTok(prjTitle, 'title', 600);
+    if (fields.content && content) pushTextTok(k0(labels.content) + '：' + content, 'content', 600);
     rows.forEach(r => {
       const text = k0(r[0]) + '：' + r[1];
       const isTime = fields.time && r[0] === labels.time;
-      c.font = (isTime ? '600 ' : '500 ') + pfs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
-      toks.push({ kind: isTime ? 'time' : 'normal', text: text, w: Math.min(maxW, c.measureText(text).width + padH * 2) });
+      pushTextTok(text, isTime ? 'time' : 'normal', isTime ? 600 : 500);
     });
     // 流式换行
     const lines = [];
@@ -4353,8 +4469,9 @@
           }
         } else {
           c.fillStyle = '#fff';
-          c.font = (tk.kind === 'normal' ? '500 ' : '600 ') + pfs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
-          c.fillText(clipLine(c, tk.text, tk.w - padH * 2), x + padH, y + pillH / 2);
+          c.font = (tk.kind === 'normal' ? '500 ' : '600 ') + (tk.size || pfs) + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+          // 宽度已按整段文本 + 内边距算好，留 1px 余量避免浮点误差触发误截断
+          c.fillText(clipLine(c, tk.text, tk.w - padH * 2 + 1), x + padH, y + pillH / 2);
         }
         x += tk.w + gap;
       });
@@ -4377,13 +4494,20 @@
     const labelFs = Math.max(8, Math.round(fs * 0.86));
     const valFs = Math.round(fs * 0.96);
     const gapLbl = fs * 0.7;
-    let labelW = 0, valW = 0;
-    rows.forEach(r => {
-      c.font = '500 ' + labelFs + 'px "PingFang SC",sans-serif';
-      labelW = Math.max(labelW, c.measureText(k0(r[0])).width);
-      c.font = '600 ' + valFs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
-      valW = Math.max(valW, c.measureText(String(r[1])).width);
+    c.font = '500 ' + labelFs + 'px "PingFang SC",sans-serif';
+    let labelW = 0;
+    rows.forEach(r => { labelW = Math.max(labelW, c.measureText(k0(r[0])).width); });
+    // 值列完整排版：地址等长文本放不下先缩字、再折行，不省略
+    const maxContentW = (cw - u * 1.6) - stripW - padX * 2;
+    const availVal = Math.max(fs * 4, maxContentW - labelW - gapLbl);
+    const plans = rows.map(r => {
+      const fit = fitLines(c, String(r[1]), availVal, valFs, 600, '"PingFang SC","Microsoft YaHei",sans-serif');
+      const w = Math.max.apply(null, fit.lines.map(t => c.measureText(t).width));
+      return { r: r, lines: fit.lines, size: fit.size, lh: fit.lh, w: w, h: Math.max(rowH, fit.lines.length * fit.lh + fs * 0.34) };
     });
+    let valW = 0;
+    plans.forEach(p => { valW = Math.max(valW, p.w); });
+    const rowsTotalH = plans.reduce((s, p) => s + p.h, 0);
     let headNeed = 0;
     if (hasTitle) {
       c.font = '700 ' + Math.round(fs * 1.35) + 'px "PingFang SC",sans-serif';
@@ -4394,9 +4518,9 @@
       c.font = '600 ' + Math.round(fs * 0.92) + 'px "PingFang SC","Microsoft YaHei",sans-serif';
       contentNeed = c.measureText(k0(labels.content) + '：' + content).width + u * 1.0;
     }
-    const innerNeed = Math.max(fs * 13, labelW + gapLbl + Math.min(valW, cw * 0.6), headNeed, contentNeed - stripW - padX * 2);
+    const innerNeed = Math.max(fs * 13, labelW + gapLbl + valW, headNeed, contentNeed - stripW - padX * 2);
     const bw = Math.min(cw - u * 1.6, Math.max(fs * 16, stripW + padX * 2 + innerNeed));
-    const bh = padY * 2 + headH + (hasHead ? u * 0.55 : 0) + (hasContent ? contentH + u * 0.45 : 0) + rows.length * rowH + (rows.length ? u * 0.25 : 0);
+    const bh = padY * 2 + headH + (hasHead ? u * 0.55 : 0) + (hasContent ? contentH + u * 0.45 : 0) + rowsTotalH + (plans.length ? u * 0.25 : 0);
     const pos = markAnchor(cw, ch, bw, bh, u * 1.0);
     const bx = pos.bx, by = pos.by;
     const contentX = bx + stripW + padX;
@@ -4456,18 +4580,20 @@
       c.fillText(clipLine(c, k0(labels.content) + '：' + content, contentW - u * 0.5), contentX + u * 0.3, y + contentH / 2);
       y += contentH + u * 0.45;
     }
-    rows.forEach((r, i) => {
-      const cy = y + rowH / 2;
+    plans.forEach((p, i) => {
       c.textAlign = 'left'; c.textBaseline = 'middle';
+      const blockH = p.lines.length * p.lh;
+      const ty0 = y + (p.h - blockH) / 2;
       c.fillStyle = '#6b7280'; c.font = '500 ' + labelFs + 'px "PingFang SC",sans-serif';
-      c.fillText(clipLine(c, k0(r[0]), labelW + 1), contentX, cy);
-      c.fillStyle = '#1a1a1a'; c.font = '600 ' + valFs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
-      c.fillText(clipLine(c, String(r[1]), Math.max(fs, contentW - labelW - gapLbl)), contentX + labelW + gapLbl, cy);
-      if (i < rows.length - 1) { c.fillStyle = 'rgba(0,0,0,.07)'; c.fillRect(contentX, y + rowH - 0.5, contentW, 1); }
-      y += rowH;
+      c.fillText(clipLine(c, k0(p.r[0]), labelW + 1), contentX, ty0 + p.lh / 2);
+      c.fillStyle = '#1a1a1a'; c.font = '600 ' + p.size + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+      p.lines.forEach((t, k) => c.fillText(t, contentX + labelW + gapLbl, ty0 + p.lh / 2 + k * p.lh));
+      if (i < plans.length - 1) { c.fillStyle = 'rgba(0,0,0,.07)'; c.fillRect(contentX, y + p.h - 0.5, contentW, 1); }
+      y += p.h;
     });
     c.restore();
   }
+
 
   // 水印位置：右下/左下/右上/左上
   function markAnchor(cw, ch, bw, bh, margin) {
@@ -4487,7 +4613,7 @@
     const base = Math.min(cw, ch);
     const u = Math.max(10, Math.round(base * 0.030 * markScale));
     const fs = Math.round(u * 1.05);
-    const addr = shortAddr(place, 40);
+    const addr = fields.place ? place : '';   // 完整地址，显示时按宽度缩字/折行，不再截断
     const info = dateStr(d) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
     const rows = [];
     if (fields.time) rows.push([labels.time, info]);
@@ -4521,10 +4647,17 @@
     else if (markStyle === 'simple') need = ((unicorn && brandText) ? fs * 1.5 : 0) + rows.length * fs * 1.62 + u * 0.6;
     else if (markStyle === 'clock') need = u * 3.4 * 1.15 + u * 1.0 * 1.75 + u * 0.95 * 1.5;
     else if (markStyle === 'banner') need = (fields.title && prjTitle ? u * 2.4 : 0) + Math.max(u * 2.5 * 1.15 + fs * 1.5, (unicorn ? fs * 1.7 : 0) + (fields.place && place ? fs * 1.6 : 0) + (Math.ceil(rows.length / 2) + 1) * fs * 1.3) + u * 1.6;
-    else if (markStyle === 'grid') need = ((fields.title && prjTitle) || unicorn ? fs * 2.1 : 0) + (fields.time ? u * 2.6 : 0) + (fields.content && content ? fs * 2.4 : 0) + Math.ceil(Math.max(0, rows.length - (fields.time ? 1 : 0) + (fields.content && content ? 1 : 0)) / 2) * (fs * 2.15 + u * 0.45) + u * 1.7;
+    else if (markStyle === 'grid') {
+      // 地点独占整行、超宽字段也会通栏，按「最坏情况」估够高度，避免小图上整块溢出画布
+      const nCells = Math.max(0, rows.length - (fields.time ? 1 : 0));
+      const gridRowsN = Math.ceil((nCells + (fields.place && place ? 1 : 0)) / 2);
+      need = ((fields.title && prjTitle) || unicorn ? fs * 2.1 : 0) + (fields.time ? u * 2.6 : 0) + (fields.content && content ? fs * 2.4 : 0) + gridRowsN * (fs * 2.15 + u * 0.45) + u * 1.7;
+    }
     else if (markStyle === 'capsule') need = (Math.ceil((rows.length + 2) / 2) + 1) * (fs * 2.37) + u;
     else if (markStyle === 'ticket') need = ((fields.title && prjTitle) || unicorn ? fs * 2.15 + u * 0.55 : 0) + (fields.content && content ? fs * 2.45 : 0) + rows.length * fs * 1.68 + u * 2.0;
     else need = fs * 2 + (fields.content && content ? fs * 1.9 : 0) + rows.length * fs * 1.5 + u * 0.6;
+    // 长地址折行后多占的高度估进去，避免整块被挤到画面外
+    if (fields.place && place) need += Math.max(0, Math.ceil(place.length / 16) - 1) * fs * 1.4;
     let k = 1;
     if (need > availH) k = availH / need;
     const uu = Math.max(9, Math.round(u * k));
@@ -5505,7 +5638,7 @@
   async function amapReverse(lat, lon) {
     if (!amapKey) return '';
     const url = AMAP_REGEO + '?key=' + encodeURIComponent(amapKey) +
-      '&location=' + lon + ',' + lat + '&poitype=&radius=1000&extensions=base&roadlevel=0&output=json';
+      '&location=' + lon + ',' + lat + '&poitype=&radius=1000&extensions=all&roadlevel=0&output=json';
     // APK 内优先走原生 HTTP（不受 WebView CORS/网络栈影响）；浏览器里直接 fetch
     let text = '';
     if (window.NativeCloud && window.NativeCloud.httpGet) {
@@ -5542,25 +5675,46 @@
     } catch (e) { return ''; }
   }
 
-  // 高德地址组件 → 现场能认出的粒度：小区/楼栋 → 门牌 → 街道 → 区县市
+  // 高德地址组件 → 完整地址：省市区街道门牌一路到齐，再用楼栋/小区/AOI 补到「进得了门」
   function pickAmapPlace(rg) {
     const ac = rg.addressComponent || {};
-    const parts = [];
-    const push = v => { if (v && parts.indexOf(v) === -1 && parts.length < 5) parts.push(v); };
-    push(rg.formatted_address);   // 高德已经拼好的完整地址，优先整段保留
-    // 只有 formatted_address 拆不出时用组件补齐小区/楼栋
-    if (parts.length && parts[0].length > 6) return toSimp(String(parts[0]).slice(0, 80));
-    const nb = ac.neighborhood;    // 小区/社区
-    const bd = ac.building;        // 楼栋
+    const str = v => (typeof v === 'string' ? v : (v && v.name) || '');
+    const prov = str(ac.province), city = str(ac.city), dist = str(ac.district);
+    const town = str(ac.township), nb = str(ac.neighborhood), bd = str(ac.building);
     const sn = ac.streetNumber || {};
-    push(typeof nb === 'string' ? nb : (nb && nb.name));
-    push(typeof bd === 'string' ? bd : (bd && bd.name));
-    push([sn.street, sn.number].filter(Boolean).join('').trim());
-    push(ac.township);             // 乡镇/街道
-    push(ac.district);
-    push(ac.city || ac.province);
-    const name = parts.filter(Boolean).join(' · ');
-    return toSimp(name.slice(0, 80));
+    const streetNo = [sn.street, sn.number].filter(Boolean).join('').trim();
+    // 组件按「省市区乡镇街道门牌小区楼栋」拼成一条标准完整地址（去掉被包含的重复项）
+    const union = [];
+    const add = v => {
+      v = String(v || '').trim();
+      if (!v) return;
+      if (union.some(x => x.indexOf(v) >= 0)) return;
+      union.push(v);
+    };
+    add(prov); add(city); add(dist); add(town); add(streetNo); add(nb); add(bd);
+    const full = union.join('');
+    // 高德 formatted_address 优先；若它只是组件版的一段（缺省市区前缀或缺楼栋），用更完整的组件版
+    const fa = String(rg.formatted_address || '').replace(/^中国/, '').trim();
+    let out = fa;
+    if (full && (!out || full.indexOf(fa) >= 0)) out = full;
+    if (!out) return '';
+    // 扩展字段：附近 AOI（小区/园区/写字楼）或楼栋，补充进地址尾部
+    let extra = '';
+    const aois = Array.isArray(rg.aois) ? rg.aois : [];
+    if (aois.length) {
+      const a0 = aois[0] || {};
+      const d0 = parseFloat(a0.distance);
+      const nm = String(a0.name || '').trim();
+      if (nm && nm.length <= 24 && (isNaN(d0) || d0 <= 80)) extra = nm;
+    }
+    if (!extra) {
+      const tail = [];
+      if (nb && out.indexOf(nb) < 0) tail.push(nb);
+      if (bd && out.indexOf(bd) < 0) tail.push(bd);
+      extra = tail.join('');
+    }
+    if (extra && out.indexOf(extra) < 0) out += ' · ' + extra;
+    return toSimp(out.slice(0, 120));
   }
 
   async function reverseGeocode(lat, lon) {
@@ -5591,25 +5745,30 @@
     if (!j) return '';
     const a = j.address || {};
     const parts = [];
-    const push = v => { if (v && parts.indexOf(v) === -1 && parts.length < 4) parts.push(v); };
-    // 取装维现场最能认得出的粒度：单位/楼栋 → 门牌 → 小区/社区 → 区市
+    const push = v => {
+      v = String(v || '').trim();
+      if (!v) return;
+      if (parts.some(p => p.indexOf(v) >= 0 || v.indexOf(p) >= 0)) return;
+      parts.push(v);
+    };
+    // 按中文地址习惯从大到小补齐：省 → 市 → 区县 → 街镇/片区 → 道路门牌 → 小区/楼栋/单位
+    push(a.state || a.province || j.principalSubdivision || j.principalSubdivisionName);
+    push(a.city || a.town || a.village || a.municipality || j.city);
+    push(a.city_district || a.district || a.county || a.state_district || a.suburb || a.ward || j.locality);
     const street = a.road || a.street || a.thoroughfare || a.pedestrian || a.footway || a.path;
-    const house = [street, a.house_number].filter(Boolean).join(' ').trim();
-    push(a.amenity || a.building || a.office || a.shop || a.industrial);
-    push(house);
-    push(a.neighbourhood || a.suburb || a.ward || a.quarter || a.residential || a.city_district);
-    push(a.city || a.town || a.village || a.municipality || a.county || a.locality);
-    // 只剩省市级就补区县，避免「浙江省 · 杭州市」这种现场没法用的粒度
-    if (parts.length < 2) push(a.state_district || a.state || a.province || a.principalSubdivision);
-    // BigDataCloud 这类没有 address，按它给的市/区补齐，别只剩一个「杭州市」
-    if (!parts.length) {
-      push(j.city);
-      push(j.locality);
+    push(street || a.house_number ? [street, a.house_number].filter(Boolean).join('').trim() : '');
+    push(a.neighbourhood || a.residential || a.quarter);
+    push(a.building || a.amenity || a.office || a.shop || a.industrial || a.industrial);
+    let name = parts.join('');
+    if (!name) {
+      // 没有结构化字段（如某些只给 display_name 的源）：从「小 → 大」反转为「省市区…」顺序
+      const dn = j.display_name || j.addressName || '';
+      if (dn) {
+        name = String(dn).split(',').map(s => s.trim()).filter(s => s && !/^中国$/.test(s)).reverse().join('');
+      }
     }
-    let name = parts.filter(Boolean).join(' · ');
-    if (!name) name = j.display_name || j.city || j.locality || j.localityName || j.principalSubdivision || j.principalSubdivisionName || '';
-    if (name) name = String(name).split(',').map(s => s.trim()).filter(Boolean).slice(0, 3).join(' · ');
-    return toSimp(name);
+    if (!name) name = j.city || j.locality || j.localityName || j.principalSubdivision || j.principalSubdivisionName || '';
+    return toSimp(String(name).slice(0, 120));
   }
 
   // 部分反查源返回繁体地名，水印上统一成简体
