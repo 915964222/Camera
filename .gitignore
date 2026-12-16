@@ -1,0 +1,43 @@
+# 依赖
+node_modules/
+
+# 构建产物（可从源码重建）
+android/app/build/
+android/build/
+android/.gradle/
+android/.idea/
+android/local.properties
+android/app/release/
+*.iml
+
+# Gradle 缓存
+.gradle/
+gradle-app.setting
+
+# 系统 / 编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# 日志与临时文件
+*.log
+npm-debug.log*
+.tmp/
+temp/
+
+# 打包出来的 APK（源码可重建；如需纳入版本管理请移除本行）
+*.apk
+
+# 旧备份
+index.job.bak.html
+
+# .workbuddy 里的临时产物（保留测试脚本与工作日志）
+.workbuddy/tmpcheck/
+.workbuddy/tests/tmp/
+.workbuddy/tests/out/
+.workbuddy/tests/out2/
+.workbuddy/tests/out3/
+.workbuddy/tests/*.png
+

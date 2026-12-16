@@ -1,0 +1,8 @@
+{
+  "appId": "com.zhuangwei.watermarkcam",
+  "appName": "水印相机",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}
