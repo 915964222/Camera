@@ -210,6 +210,50 @@ let b;
     await p.close();
   }
 
+  // 11. 内置默认更新源：空配置自动使用国内地址
+  {
+    const p = await newPage();
+    const r = await p.evaluate(() => ({ url: window.__zw.updateUrl, txt: document.getElementById('valUpdateUrl').textContent }));
+    ok('空配置自动使用内置升级源', /watermark-cam-update\.app\.workbuddy\.host\/version\.json\?sharecode=/.test(r.url), r.url);
+    ok('设置面板显示内置源', /watermark-cam-update/.test(r.txt), r.txt);
+    await p.close();
+  }
+
+  // 12. 旧失效地址自动迁移（GitHub raw / 缺 sharecode）
+  {
+    const p = await newPage();
+    await p.evaluate(() => {
+      const KEY = 'zhuangwei_watermark_config';
+      const c = JSON.parse(localStorage.getItem(KEY) || '{}');
+      c.updateUrl = 'https://raw.githubusercontent.com/915964222/Camera/master/version.json';
+      localStorage.setItem(KEY, JSON.stringify(c));
+    });
+    await p.reload({ waitUntil: 'domcontentloaded' });
+    await sleep(150);
+    let url = await p.evaluate(() => window.__zw.updateUrl);
+    ok('GitHub raw 旧地址自动迁移', /watermark-cam-update\.app\.workbuddy\.host/.test(url), url);
+    await p.evaluate(() => {
+      const KEY = 'zhuangwei_watermark_config';
+      const c = JSON.parse(localStorage.getItem(KEY) || '{}');
+      c.updateUrl = 'https://watermark-cam-update.app.workbuddy.host/version.json';
+      localStorage.setItem(KEY, JSON.stringify(c));
+    });
+    await p.reload({ waitUntil: 'domcontentloaded' });
+    await sleep(150);
+    url = await p.evaluate(() => window.__zw.updateUrl);
+    ok('缺 sharecode 的旧发布地址自动迁移', /sharecode=/.test(url), url);
+    await p.close();
+  }
+
+  // 13. 启动自动检查并弹提示（不点任何按钮）
+  {
+    const p = await newPage('new');
+    await sleep(2700);
+    const r = await p.evaluate(() => ({ open: document.getElementById('updateSheet').classList.contains('open'), title: document.getElementById('upTitle').textContent }));
+    ok('启动自动检查并弹出升级提示', r.open === true && /2\.0\.0/.test(r.title), JSON.stringify(r));
+    await p.close();
+  }
+
   await b.close();
   console.log('\n在线升级专项: ' + pass + ' 通过 / ' + fail + ' 失败');
   process.exit(fail ? 1 : 0);

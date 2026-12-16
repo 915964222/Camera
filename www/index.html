@@ -1908,7 +1908,17 @@
   let placeCoord = '';         // 当前地点对应的坐标，用于判断「换地方了」
   let geoBusy = false, geoWatch = null, geoBusyAt = 0, geoTimer = null, geoSeq = 0;
   let amapKey = '';            // 高德 Web 服务 Key，用于门牌级逆地理编码
+  // 内置国内升级源：开箱即用，不依赖用户手动填写；也可在设置里改自定义地址
+  const DEFAULT_UPDATE_URL = 'https://watermark-cam-update.app.workbuddy.host/version.json?sharecode=QZM4JCRY6A';
   let updateUrl = '';          // 版本清单 URL（在线升级，留空则静默不检查）
+  function normUpdateUrl(u) {
+    u = String(u || '').trim();
+    if (!u) return DEFAULT_UPDATE_URL;
+    // 旧版手动填过的失效来源（GitHub raw / 缺 sharecode 的发布地址）统一迁回内置源
+    if (/^https?:\/\/(raw\.githubusercontent\.com|github\.com)\//i.test(u)) return DEFAULT_UPDATE_URL;
+    if (/^https?:\/\/watermark-cam-update\.app\.workbuddy\.host\//i.test(u) && !/[?&]sharecode=/.test(u)) return DEFAULT_UPDATE_URL;
+    return u;
+  }
   let toastTimer = null;
   let mode = 'photo';
   let videoEl = null, videoRAF = null, recorder = null, recChunks = [], recTimer = null, recStart = 0;
@@ -1963,7 +1973,7 @@
       autoClock = c.autoClock !== false;   // 老配置默认开启自动校时
       quality = QUALITY_CAP[c.quality] === undefined ? 'orig' : c.quality;
       amapKey = c.amapKey || '';
-      updateUrl = c.updateUrl || '';
+      updateUrl = normUpdateUrl(c.updateUrl);
       invalidateWatermark();
     } catch (e) { /* 首次打开无配置 */ }
   }
@@ -4952,7 +4962,12 @@
     if (!updateUrl) { if (manual) toast('请先设置更新地址'); return false; }
     upLastCheckAt = Date.now();
     if (manual) toast('正在检查更新…', 1200);
-    const j = parseManifest(await fetchManifest(updateUrl));
+    let j = parseManifest(await fetchManifest(updateUrl));
+    if (!j && updateUrl !== DEFAULT_UPDATE_URL) {
+      // 自定义/旧地址失效时回退内置升级源，避免用户永远收不到更新
+      const fb = parseManifest(await fetchManifest(DEFAULT_UPDATE_URL));
+      if (fb) { j = fb; updateUrl = DEFAULT_UPDATE_URL; saveConfig(); refreshSheetValues(); }
+    }
     if (!j) { if (manual) toast('检查失败：更新地址不可用或清单格式错误', 3000); return false; }
     upInfo = j;
     const hasNew = j.code > appVerCode;
@@ -6931,8 +6946,11 @@
   }, 500);
   // 校时：取网络时间与系统时钟比对
   setTimeout(() => { checkClockSkew(); }, 900);
-  // 启动静默检查更新（有地址才查，且不打断用户操作），失败完全静默
-  setTimeout(() => { if (updateUrl) checkUpdate(false); }, 2200);
+  // 启动静默检查更新（APK 内用原生桥拉取，不打断用户操作），失败完全静默；
+  // 浏览器/测试环境没有原生拉取桥就不自动查，避免无关页面被更新弹层打断，手动检查仍可用
+  setTimeout(() => {
+    if (updateUrl && window.NativeCloud && window.NativeCloud.fetchManifest) checkUpdate(false);
+  }, 2200);
 
   // 调试出口：供 WebView 调试与自动化测试访问内部状态
   window.__zw = {
