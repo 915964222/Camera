@@ -87,6 +87,22 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    @Override
+    public void onResume() {
+        super.onResume();
+        // 切回前台通知网页补一次定位/地址（首次启动页面还没加载，__zwResume 未定义会静默跳过）
+        try {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                final WebView wv = getBridge().getWebView();
+                wv.post(() -> {
+                    try {
+                        wv.evaluateJavascript("window.__zwResume&&window.__zwResume()", null);
+                    } catch (Exception ignored) { }
+                });
+            }
+        } catch (Exception ignored) { }
+    }
+
     // ===== 返回键：二次确认，不让人手滑一下就退掉 =====
     // 完全接管返回键：先问网页要不要处理（关面板 / 弹确认层），网页说处理了就不退。
     // 网页还没加载好时才走原生弹框兜底。
@@ -363,7 +379,8 @@ public class MainActivity extends BridgeActivity {
         }
 
         // 通用 HTTP GET 回传 body：高德逆地理编码走这里，绕开 WebView 的跨域/网络栈限制。
-        // 回传窗口 window.__amapHttp(body)，失败回传空串；8 秒超时、256KB 上限。
+        // 回传窗口 window.__amapHttp(body)，失败回传空串；extensions=all 响应含周边 POI/AOI
+        // 可能较大，上限放宽到 1MB，连接 4 秒 / 读取 6 秒须小于前端 7 秒等待。
         @JavascriptInterface
         public boolean httpGet(String url) {
             final String u = (url == null ? "" : url.trim());
@@ -375,8 +392,8 @@ public class MainActivity extends BridgeActivity {
                 String body = "";
                 try {
                     HttpURLConnection conn = (HttpURLConnection) new URL(u).openConnection();
-                    conn.setConnectTimeout(8000);
-                    conn.setReadTimeout(8000);
+                    conn.setConnectTimeout(4000);
+                    conn.setReadTimeout(6000);
                     conn.setInstanceFollowRedirects(true);
                     conn.setRequestProperty("Cache-Control", "no-cache");
                     int code = conn.getResponseCode();
@@ -387,7 +404,7 @@ public class MainActivity extends BridgeActivity {
                         int n, total = 0;
                         while ((n = in.read(b)) > 0) {
                             total += n;
-                            if (total > 256 * 1024) throw new IllegalStateException("resp too large");
+                            if (total > 1024 * 1024) throw new IllegalStateException("resp too large");
                             buf.write(b, 0, n);
                         }
                         in.close();

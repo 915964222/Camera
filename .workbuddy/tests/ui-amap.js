@@ -92,7 +92,7 @@ let b;
     const p = await newPage('invalid', 'bad_key');
     const name = await p.evaluate(() => window.__zw.reverseGeocode(30.27, 120.15));
     ok('高德无效 key 不落地错误地址', !/余杭区/.test(name), name);
-    ok('无效 key 时仍调用了高德', await p.evaluate(() => window.__amap.urls.length === 1));
+    ok('无效 key 时先试 all 再补试 base', await p.evaluate(() => window.__amap.urls.length === 2 && /extensions=base/.test(window.__amap.urls[1] || '')), await p.evaluate(() => window.__amap.urls.join(' | ')));
     await p.close();
   }
 
@@ -105,7 +105,7 @@ let b;
     await p.close();
   }
 
-  // 4. 原生桥挂起 → 8 秒超时兜底（用短超时验证不崩、返回空）
+  // 4. 原生桥挂起 → 7 秒超时兜底（超时属网络不通，不再白试 base）
   {
     const p = await newPage('silent', 'test_key');
     const name = await p.evaluate(() => window.__zw.reverseGeocode(30.27, 120.15));

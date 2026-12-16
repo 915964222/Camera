@@ -1938,8 +1938,12 @@
   let placeManual = false;     // 地点是手填的，定位不再覆盖
   let coordManual = false;     // 经纬度是手填的，定位不再覆盖
   let placeCoord = '';         // 当前地点对应的坐标，用于判断「换地方了」
+  let autoPlace = '';          // 最近一次自动反查得到的地点，用于判断手填是否真的改过
   let geoBusy = false, geoWatch = null, geoBusyAt = 0, geoTimer = null, geoSeq = 0;
-  let amapKey = '';            // 高德 Web 服务 Key，用于门牌级逆地理编码
+  let geoRetryCount = 0, geoRetryTimer = null, geoLastOkAt = 0;   // 自动重试与最近一次成功定位
+  let geoManual = false;                                         // 本轮是否用户主动触发（用于失败提示）
+  let placeRetryCount = 0, placeRetryTimer = null;                // 地址反查失败后的自动重试
+  let amapKey = '', amapLastErr = '';    // 高德 Web 服务 Key，用于门牌级逆地理编码
   // 内置国内升级源：开箱即用，不依赖用户手动填写；也可在设置里改自定义地址
   const DEFAULT_UPDATE_URL = 'https://watermark-cam-update.app.workbuddy.host/version.json?sharecode=QZM4JCRY6A';
   let updateUrl = '';          // 版本清单 URL（在线升级，留空则静默不检查）
@@ -1997,9 +2001,12 @@
       exifOn = c.exifOn !== false;
       fingerprintOn = c.fingerprintOn !== false;
       fpQrOn = c.fpQrOn !== false;
-      placeManual = !!c.placeManual;
+      placeManual = !!c.placeManual && !!place;
       coordManual = !!c.coordManual;
       placeCoord = c.placeCoord || '';
+      autoPlace = c.autoPlace || (placeManual ? '' : place);
+      // 旧配置里手填标记可能被误置（只是打开看过地点）：地点与上次自动结果一致时不算手填
+      if (placeManual && autoPlace && place === autoPlace) placeManual = false;
       nativeZoomPref = c.nativeZoomPref !== false;
       mirrorFront = c.mirrorFront !== false;
       clockOffset = Number(c.clockOffset) || 0;
@@ -2019,7 +2026,7 @@
   function saveConfig() {
     invalidateWatermark();
     try {
-      const data = { ver: 13, place, line1, line2, coord, unicorn, prjTitle, content, headColor, contentColor, tplId, markStyle, brandText, brandSlogan, promoTitle, bearing, elevation, customTime, antiCode, labels, fields, markScale, markPos, markAlpha, dualShot, exifOn, fingerprintOn, fpQrOn, placeManual, coordManual, placeCoord, nativeZoomPref, mirrorFront, clockOffset, autoClock, quality, amapKey, updateUrl, beauty };
+      const data = { ver: 13, place, line1, line2, coord, unicorn, prjTitle, content, headColor, contentColor, tplId, markStyle, brandText, brandSlogan, promoTitle, bearing, elevation, customTime, antiCode, labels, fields, markScale, markPos, markAlpha, dualShot, exifOn, fingerprintOn, fpQrOn, placeManual, coordManual, placeCoord, autoPlace, nativeZoomPref, mirrorFront, clockOffset, autoClock, quality, amapKey, updateUrl, beauty };
       if (logoData) data.logoData = logoData;
       localStorage.setItem(CFG_KEY, JSON.stringify(data));
     } catch (e) {
@@ -5524,11 +5531,28 @@
   // 关键修复：用户授权后 postGeoRetry 调 geo(true)，必须能立刻重新发起。
   // 旧代码被「geoBusy && 15 秒内 return」吞掉，导致点了允许却还是拿不到位置。
   // 现在每轮用 geoSeq 编号，旧轮的 watch/timer/原生回调全部作废，force 直接开新一轮。
-  function geo(force) {
+  // 自动定位失败/超时后的后台重试：最多两次，不打扰用户、不覆盖手填地点
+  function scheduleGeoRetry() {
+    if (geoRetryTimer || geoRetryCount >= 2) return;
+    const delay = geoRetryCount === 0 ? 2500 : 6000;
+    geoRetryTimer = setTimeout(() => {
+      geoRetryTimer = null;
+      geoRetryCount++;
+      if (!geoReady || !place) geo(false, true);
+    }, delay);
+  }
+  function geo(force, silent) {
     const hasWeb = !!navigator.geolocation;
     const hasNative = !!(window.NativeSaver && window.NativeSaver.requestLocation);
-    if (!hasWeb && !hasNative) { toast('不支持定位'); return; }
-    if (force) { placeManual = false; coordManual = false; }
+    if (!hasWeb && !hasNative) { if (!silent) toast('不支持定位'); return; }
+    if (force) {
+      placeManual = false; coordManual = false;
+      geoManual = true;
+      geoRetryCount = 0;
+      if (geoRetryTimer) { clearTimeout(geoRetryTimer); geoRetryTimer = null; }
+      if (placeRetryTimer) { clearTimeout(placeRetryTimer); placeRetryTimer = null; }
+      placeRetryCount = 0;
+    }
     // 非主动触发（如启动自动定位）仍防抖：15 秒内的重复调用忽略
     if (!force && geoBusy && Date.now() - geoBusyAt < 15000) return;
 
@@ -5563,7 +5587,8 @@
       else {
         stopAll();
         $('geoText').textContent = '获取定位';
-        toast('定位超时，请确认已允许定位权限，或在设置里手填地点', 3200);
+        if (!silent) toast('定位超时，请确认已允许定位权限，或在设置里手填地点', 3200);
+        scheduleGeoRetry();
       }
     }, 10000);
 
@@ -5579,15 +5604,37 @@
         if (best) { settle(best); return; }
         settled = true; stopAll();
         $('geoText').textContent = '获取定位';
-        toast(err && err.code === 1
+        const denied = !!(err && err.code === 1);
+        if (!silent) toast(denied
           ? '定位权限被拒绝，请在系统设置里允许后重试'
           : '定位失败，请到开阔处或打开 GPS 后重试', 3200);
+        if (!denied) scheduleGeoRetry();   // 权限被拒需用户操作，不空转重试
       }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
     } catch (e) {
       settled = true; stopAll();
       $('geoText').textContent = '获取定位';
-      toast('定位不可用：' + ((e && e.message) || '未知原因'));
+      if (!silent) toast('定位不可用：' + ((e && e.message) || '未知原因'));
+      scheduleGeoRetry();
     }
+  }
+
+  // 地址反查失败后的自动重试：网络刚恢复/高德 Key 刚改好时，无需用户再点一次定位
+  function schedulePlaceRetry(lat, lon) {
+    if (placeRetryTimer || placeRetryCount >= 2) return;
+    const delay = placeRetryCount === 0 ? 3000 : 7000;
+    placeRetryTimer = setTimeout(async () => {
+      placeRetryTimer = null;
+      placeRetryCount++;
+      if (placeManual) return;
+      const name = await reverseGeocode(lat, lon);
+      if (name && !placeManual) {
+        place = name; autoPlace = name; placeCoord = fmtCoord(lat, lon);
+        placeRetryCount = 0;
+        saveConfig(); refreshSheetValues();
+      } else if (placeRetryCount < 2) {
+        schedulePlaceRetry(lat, lon);
+      }
+    }, delay);
   }
 
   async function applyPosition(pos) {
@@ -5596,6 +5643,10 @@
     if (typeof lat !== 'number' || typeof lon !== 'number' || isNaN(lat) || isNaN(lon)) {
       $('geoText').textContent = '获取定位'; toast('定位数据异常，请重试'); return;
     }
+    const wasManual = geoManual;
+    geoRetryCount = 0;
+    geoManual = false;
+    geoLastOkAt = Date.now();
     geoAcc = c.accuracy || 0;
     geoReady = true;
     // 手填过的坐标不被覆盖
@@ -5614,13 +5665,19 @@
     if (!placeManual) {
       const name = await reverseGeocode(lat, lon);
       if (name) {
-        place = name; placeCoord = coord || fmtCoord(lat, lon);
+        place = name; autoPlace = name; placeCoord = coord || fmtCoord(lat, lon);
+        placeRetryCount = 0;
+        if (placeRetryTimer) { clearTimeout(placeRetryTimer); placeRetryTimer = null; }
       } else {
         // 反查失败：如果已经换了地方（离上次地点 >300 米），清掉旧地址，
         // 免得把上个工地的地名带到这张照片上；原地则保留原地址
         const prev = parseLL(placeCoord);
         if (!prev || distM(prev, { lat, lon }) > 300) {
           place = '未识别地址'; placeCoord = fmtCoord(lat, lon);
+        }
+        schedulePlaceRetry(lat, lon);
+        if (wasManual) {
+          toast('地址获取失败，请检查网络或高德详细地址 Key，正在自动重试', 3200);
         }
       }
       saveConfig(); refreshSheetValues();
@@ -5632,47 +5689,58 @@
     if (weather) toast('定位成功 · ' + (place.length > 12 ? place.slice(0, 12) + '…' : place), 2200);
   }
 
-  // 地址反查：优先高德（国内门牌级数据全），失败/未配 key 再退国外免费源
+  // 地址反查：优先高德（国内门牌级数据全），失败/未配 key 再退备用源
   // 高德 Web 服务 API：https://restapi.amap.com/v3/geocode/regeo?key=..&location=lon,lat
   // location 顺序是「经度,纬度」，和高德文档一致，别写反。
-  async function amapReverse(lat, lon) {
-    if (!amapKey) return '';
+  // mode=all 带附近 AOI（响应较大）；解析不出时再试 mode=base（更小更快）。
+  // amapLastErr 记录本轮失败原因：timeout/http 是网络不通，不必再白试 base。
+  async function amapReverse(lat, lon, mode) {
+    amapLastErr = '';
+    if (!amapKey) { amapLastErr = 'nokey'; return ''; }
+    const ext = mode === 'base' ? 'base' : 'all';
     const url = AMAP_REGEO + '?key=' + encodeURIComponent(amapKey) +
-      '&location=' + lon + ',' + lat + '&poitype=&radius=1000&extensions=all&roadlevel=0&output=json';
+      '&location=' + lon + ',' + lat + '&poitype=&radius=1000&extensions=' + ext + '&roadlevel=0&output=json';
+    const wait = ext === 'all' ? 7000 : 6500;
     // APK 内优先走原生 HTTP（不受 WebView CORS/网络栈影响）；浏览器里直接 fetch
     let text = '';
     if (window.NativeCloud && window.NativeCloud.httpGet) {
       text = await new Promise(resolve => {
         let done = false, to = null;
-        const finish = v => {
+        const finish = (v, why) => {
           if (done) return;
           done = true;
           if (to) clearTimeout(to);
           window.__amapHttp = null;
+          if (why) amapLastErr = why;
           resolve(v || '');
         };
-        window.__amapHttp = v => finish(v);
-        to = setTimeout(() => finish(''), 8000);
+        window.__amapHttp = v => finish(v, v ? '' : 'http');
+        to = setTimeout(() => finish('', 'timeout'), wait);
         try {
-          if (!window.NativeCloud.httpGet(url)) finish('');
-        } catch (e) { finish(''); }
+          if (!window.NativeCloud.httpGet(url)) finish('', 'http');
+        } catch (e) { finish('', 'http'); }
       });
     } else {
       try {
         const ctl = new AbortController();
-        const timer = setTimeout(() => ctl.abort(), 7000);
+        const timer = setTimeout(() => ctl.abort(), wait);
         const r = await fetch(url, { signal: ctl.signal });
         clearTimeout(timer);
-        if (!r.ok) return '';
+        if (!r.ok) { amapLastErr = 'http'; return ''; }
         text = await r.json().then(j => JSON.stringify(j)).catch(() => '');
-      } catch (e) { return ''; }
+      } catch (e) { amapLastErr = 'http'; return ''; }
     }
-    if (!text) return '';
+    if (!text) { if (!amapLastErr) amapLastErr = 'empty'; return ''; }
     try {
       const j = (typeof text === 'string') ? JSON.parse(text) : text;
-      if (String(j.status) !== '1' || !j.regeocode) return '';
-      return pickAmapPlace(j.regeocode);
-    } catch (e) { return ''; }
+      if (String(j.status) !== '1' || !j.regeocode) {
+        amapLastErr = 'status:' + String(j.info || j.status || '');
+        return '';
+      }
+      const out = pickAmapPlace(j.regeocode);
+      if (!out) amapLastErr = 'empty';
+      return out;
+    } catch (e) { amapLastErr = 'parse'; return ''; }
   }
 
   // 高德地址组件 → 完整地址：省市区街道门牌一路到齐，再用楼栋/小区/AOI 补到「进得了门」
@@ -5718,10 +5786,17 @@
   }
 
   async function reverseGeocode(lat, lon) {
-    // 1) 高德门牌级
-    const amap = await amapReverse(lat, lon);
-    if (amap) return amap;
-    // 2) 国外免费源兜底：多源并发，别串行等
+    // 1) 高德门牌级：先 all（带 AOI），只有服务端正常应答但拿不到地址时才补试 base
+    if (amapKey) {
+      const a1 = await amapReverse(lat, lon, 'all');
+      if (a1) return a1;
+      if (!/^(timeout|http)$/.test(amapLastErr)) {
+        const a2 = await amapReverse(lat, lon, 'base');
+        if (a2) return a2;
+      }
+    }
+    // 2) 备用免费源并发：谁先给出可用地址就用谁；若只拿到市区级结果，最多再等 0.7 秒
+    //    看有没有更细的道路门牌，避免被不响应的源拖到 7 秒
     const urls = [
       'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=' + lat + '&lon=' + lon + '&zoom=18&addressdetails=1&accept-language=zh-CN',
       'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=' + lat + '&lon=' + lon + '&zoom=16&addressdetails=1&accept-language=zh-CN',
@@ -5729,16 +5804,33 @@
     ];
     const one = u => new Promise(resolve => {
       const ctl = new AbortController();
-      const timer = setTimeout(() => { ctl.abort(); resolve(''); }, 7000);
+      let done = false, timer = null;
+      const finish = v => { if (done) return; done = true; if (timer) clearTimeout(timer); resolve(v); };
+      timer = setTimeout(() => { try { ctl.abort(); } catch (e) { } finish(''); }, 4500);
       fetch(u, { signal: ctl.signal })
         .then(r => (r.ok ? r.json() : null))
-        .then(j => { clearTimeout(timer); resolve(j ? pickPlaceName(j) : ''); })
-        .catch(() => { clearTimeout(timer); resolve(''); });
+        .then(j => finish(j ? pickPlaceName(j) : ''))
+        .catch(() => finish(''));
     });
-    const names = await Promise.all(urls.map(one));
-    // 取最细的一条（字段越多越具体），全空则返回空
-    const detail = names.filter(n => n && n.split(' · ').length >= 2);
-    return detail[0] || names.find(Boolean) || '';
+    return await new Promise(resolve => {
+      let done = 0, best = '', finished = false, grace = null;
+      const finishAll = () => {
+        if (finished) return;
+        finished = true;
+        if (grace) clearTimeout(grace);
+        resolve(best);
+      };
+      const hard = setTimeout(finishAll, 4800);
+      const consider = n => {
+        if (finished) return;
+        done++;
+        if (n && n.length > best.length) best = n;
+        // 已有道路门牌级细节，或所有源都回来了，立即收工
+        if (best.length >= 12 || /路|街|大道|巷|弄|号|村|社区/.test(best) || done === urls.length) { clearTimeout(hard); finishAll(); return; }
+        if (best && !grace) grace = setTimeout(() => { clearTimeout(hard); finishAll(); }, 700);
+      };
+      urls.forEach(u => one(u).then(consider));
+    });
   }
 
   function pickPlaceName(j) {
@@ -7031,7 +7123,11 @@
     switch (fieldTarget) {
       case 'title': prjTitle = v; break;
       case 'content': content = v; break;
-      case 'place': place = v; placeManual = !!v; break;
+      case 'place':
+        place = v;
+        // 只有真的改成了不同地点才算手填；打开看一眼直接确定不再锁死自动定位
+        placeManual = !!v && v !== autoPlace;
+        break;
       case 'coord': coord = v; coordManual = !!v; break;
       case 'bearing': bearing = v; break;
       case 'owner': line1 = v; break;
@@ -8100,6 +8196,10 @@
     get markScale() { return markScale; }, set markScale(v) { markScale = v; },
     get markPos() { return markPos; }, set markPos(v) { markPos = v; },
     get place() { return place; }, set place(v) { place = v; },
+    get placeManual() { return placeManual; },
+    get autoPlace() { return autoPlace; },
+    get amapLastErr() { return amapLastErr; },
+    get geoReady() { return geoReady; },
     get coord() { return coord; }, set coord(v) { coord = v; },
     get elevation() { return elevation; }, set elevation(v) { elevation = v; },
     get humidity() { return humidity; }, set humidity(v) { humidity = v; },
@@ -8149,6 +8249,19 @@
     checkUpdate, parseManifest, startDownload, readAppVersion,
     setMode, openVideo, startRecord, stopRecord, pickMime
   };
+
+  // 回到前台（原生 onResume / 页面 visible）自动补定位或补地址：
+  // 切回 App 后不点按钮也能拿到最新地址；手动填过地点的不覆盖
+  window.__zwResume = function () {
+    if (document.visibilityState === 'hidden') return;
+    if (geoBusy) return;
+    if (!geoReady || !place || place === '未识别地址') { geo(false, true); return; }
+    if (placeManual) return;
+    if (Date.now() - geoLastOkAt > 5 * 60 * 1000) geo(false, true);
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') window.__zwResume();
+  });
 })();
 </script>
 </body>
