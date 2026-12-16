@@ -1,7 +1,7 @@
 {
-  "versionCode": 34,
-  "versionName": "1.9.7",
-  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.7_debug.apk?sharecode=QZM4JCRY6A",
-  "notes": "v1.9.7：修复水印 LOGO 显示不全——品牌卡片、品牌宣传、紧凑定位、简洁叠加风格统一改用完整横版联通 LOGO（红结+中国联通+China unicom），按比例缩放并避让标题文字，自定义 LOGO 同样不再被裁切。",
-  "size": 4484455
+  "versionCode": 35,
+  "versionName": "1.9.8",
+  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.8_debug.apk?sharecode=QZM4JCRY6A",
+  "notes": "v1.9.8：水印模板与版式大幅扩充——新增 4 种排版风格（底部横幅、网格卡片、胶囊标签、工单票据），内置模板由 16 个增至 33 个，覆盖安全巡检、竣工验收、装维签到、车辆出行、基站维护、设备巡检、质量抽检、培训记录、资产登记、外勤打卡、宽带测速、会议记录、客户回访、施工工单、隐患上报、物资盘点、消防检查；全部版式支持自定义 LOGO 等比不裁切。",
+  "size": 4493064
 }

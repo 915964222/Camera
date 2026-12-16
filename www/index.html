@@ -1756,6 +1756,10 @@
         <button data-style="brand">品牌宣传</button>
         <button data-style="card">工程卡片</button>
         <button data-style="simple">简洁叠加</button>
+        <button data-style="banner">底部横幅</button>
+        <button data-style="grid">网格卡片</button>
+        <button data-style="capsule">胶囊标签</button>
+        <button data-style="ticket">工单票据</button>
       </div>
 
       <div class="stitle">水印位置</div>
@@ -3975,6 +3979,489 @@
     c.restore();
   }
 
+  // ===== 新增版式：横幅 / 网格 / 胶囊 / 单据 =====
+  // 字段标签去空格（模板里 labels 常带「时 间」这类排版空格）
+  function k0(s) { return String(s == null ? '' : s).replace(/\s/g, ''); }
+  // 超宽文本截断（不改字体状态）
+  function clipLine(c, text, maxW) {
+    return clipText(c, String(text == null ? '' : text), Math.max(0, maxW));
+  }
+
+  // 横幅风格：通栏深色渐变条 + 左侧品牌色竖条 + 大时间 + 右侧完整 LOGO / 地点 / 补充字段
+  function drawBanner(c, cw, ch, d, rows, u, fs) {
+    c.save();
+    const padX = u * 0.85, padY = u * 0.72;
+    const tagH = (fields.title && prjTitle) ? u * 2.4 : 0;
+    const showClock = !!fields.time;
+    const timeTxt = clock(d);
+    const bigFs = Math.round(fs * 2.35);
+    const smallFs = Math.round(fs * 0.88);
+    const hasBrand = !!(unicorn && brandText);
+    const addr = (fields.place && place) ? shortAddr(place, 40) : '';
+    const dateTxt = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+    const weekTxt = fields.week ? weekStr(d) : '';
+    const leftLine = dateTxt + (weekTxt ? '  ' + weekTxt : '');
+    // 横条右列的补充信息：施工内容 + 除时间/星期/地点外的字段
+    const meta = [];
+    if (fields.content && content) meta.push(k0(labels.content) + '：' + content);
+    rows.forEach(r => {
+      if (r[0] === labels.time || r[0] === labels.week || r[0] === labels.place) return;
+      meta.push(k0(r[0]) + '：' + r[1]);
+    });
+    // 左侧大时间宽度
+    let leftW = 0, leftH = 0;
+    if (showClock) {
+      c.font = '700 ' + bigFs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+      const tw = c.measureText(timeTxt).width;
+      c.font = '500 ' + smallFs + 'px "PingFang SC",sans-serif';
+      const dw = c.measureText(leftLine).width;
+      leftW = Math.max(tw, dw);
+      leftH = bigFs * 1.12 + smallFs * 1.45;
+    }
+    // 整条宽度：铺满（留边距）
+    const bw = Math.max(fs * 12, cw - u * 1.6);
+    const hasRight = !!(addr || meta.length || hasBrand);
+    const hasDiv = showClock && hasRight;
+    const leftX = padX;
+    const divX = hasDiv ? leftX + leftW + u * 0.65 : 0;
+    const rightX = hasDiv ? divX + u * 0.75 : padX;
+    const rightMaxW = Math.max(fs * 4, bw - rightX - padX);
+    // 品牌 LOGO
+    let brandBox = null;
+    const brandH = hasBrand ? fs * 1.55 : 0;
+    if (hasBrand) {
+      const pick = logoPick(true);
+      if (pick && !pick.custom) {
+        const box = fitLogo(pick.img, Math.min(rightMaxW * 0.72, fs * 11), fs * 1.42);
+        brandBox = { img: pick.img, w: box.w, h: box.h, custom: false };
+      } else if (pick && pick.custom) {
+        const box = fitLogo(pick.img, Math.min(rightMaxW * 0.45, fs * 8), fs * 1.38);
+        brandBox = { img: pick.img, w: box.w, h: box.h, custom: true };
+      }
+    }
+    // 地点
+    const placeFs = Math.round(fs * 1.12);
+    const placeLH = addr ? placeFs * 1.42 : 0;
+    // 补充字段自动换行
+    const metaFs = Math.round(fs * 0.88);
+    const metaLH = metaFs * 1.45;
+    const metaLines = [];
+    if (meta.length) {
+      c.font = '500 ' + metaFs + 'px "PingFang SC",sans-serif';
+      let curLine = '';
+      meta.forEach(t => {
+        const cand = curLine ? curLine + '   ' + t : t;
+        if (curLine && c.measureText(cand).width > rightMaxW) { metaLines.push(curLine); curLine = t; }
+        else curLine = cand;
+      });
+      if (curLine) metaLines.push(curLine);
+    }
+    const rightH = (hasBrand ? brandH : 0) + placeLH + metaLines.length * metaLH;
+    const innerH = Math.max(leftH, rightH, fs * 1.3);
+    const bh = padY * 2 + innerH;
+    const pos = markAnchor(cw, ch, bw, bh + tagH, u * 1.0);
+    const bx = pos.bx, by = pos.by + tagH;
+
+    // 渐变底板
+    c.shadowColor = 'rgba(0,0,0,.45)'; c.shadowBlur = u * 0.8; c.shadowOffsetY = u * 0.18;
+    const grad = c.createLinearGradient(bx, by, bx + bw, by);
+    grad.addColorStop(0, 'rgba(12,16,24,.93)');
+    grad.addColorStop(0.62, 'rgba(22,30,44,.88)');
+    grad.addColorStop(1, 'rgba(34,46,66,.82)');
+    c.fillStyle = grad;
+    c.beginPath(); c.roundRect ? c.roundRect(bx, by, bw, bh, u * 0.4) : c.rect(bx, by, bw, bh); c.fill();
+    c.shadowColor = 'transparent'; c.shadowBlur = 0; c.shadowOffsetY = 0;
+    // 左侧品牌色竖条 + 分隔线（裁剪在圆角内）
+    c.save();
+    c.beginPath(); c.roundRect ? c.roundRect(bx, by, bw, bh, u * 0.4) : c.rect(bx, by, bw, bh); c.clip();
+    c.fillStyle = headColor; c.fillRect(bx, by, u * 0.34, bh);
+    if (hasDiv) { c.fillStyle = 'rgba(255,255,255,.22)'; c.fillRect(bx + divX, by + padY, Math.max(1.5, u * 0.07), innerH); }
+    c.restore();
+    if (tagH) drawTitleTag(c, bx, by - tagH, u, fs);
+
+    // 左侧：大时间 + 日期/星期
+    if (showClock) {
+      const lx = bx + leftX;
+      const ly0 = by + (bh - leftH) / 2;
+      c.fillStyle = '#fff'; c.textAlign = 'left'; c.textBaseline = 'middle';
+      c.font = '700 ' + bigFs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+      c.fillText(timeTxt, lx, ly0 + bigFs * 0.56);
+      c.fillStyle = 'rgba(255,255,255,.86)';
+      c.font = '500 ' + smallFs + 'px "PingFang SC",sans-serif';
+      c.fillText(clipLine(c, leftLine, leftW + u * 0.4), lx, ly0 + bigFs * 1.12 + smallFs * 0.72);
+    }
+    // 右侧：品牌 / 地点 / 补充字段
+    if (hasRight) {
+      const rx = bx + rightX;
+      let y = by + (bh - rightH) / 2;
+      if (hasBrand) {
+        if (brandBox) {
+          c.drawImage(brandBox.img, rx, y + (brandH - brandBox.h) / 2, brandBox.w, brandBox.h);
+          if (brandBox.custom) {
+            const tx = rx + brandBox.w + u * 0.45;
+            const room = Math.max(0, rightMaxW - brandBox.w - u * 0.45);
+            if (room > fs * 2) {
+              c.fillStyle = '#fff'; c.textAlign = 'left'; c.textBaseline = 'middle';
+              c.font = '600 ' + Math.round(fs * 1.0) + 'px "PingFang SC",sans-serif';
+              c.fillText(clipLine(c, brandText, room), tx, y + brandH / 2);
+            }
+          }
+        } else {
+          const kh = Math.min(brandH * 0.82, fs * 1.15);
+          const kw = kh * KNOT_ASPECT;
+          drawKnot(c, rx + kw / 2, y + brandH / 2, kh * 0.62);
+          c.fillStyle = '#fff'; c.textAlign = 'left'; c.textBaseline = 'middle';
+          c.font = '600 ' + Math.round(fs * 1.0) + 'px "PingFang SC",sans-serif';
+          c.fillText(clipLine(c, brandText, rightMaxW - kw - u * 0.3), rx + kw + u * 0.3, y + brandH / 2);
+        }
+        y += brandH;
+      }
+      if (addr) {
+        c.fillStyle = '#fff'; c.textAlign = 'left'; c.textBaseline = 'middle';
+        c.font = '600 ' + placeFs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+        c.fillText(clipLine(c, addr, rightMaxW), rx, y + placeLH * 0.55);
+        y += placeLH;
+      }
+      if (metaLines.length) {
+        c.fillStyle = 'rgba(255,255,255,.86)';
+        c.font = '500 ' + metaFs + 'px "PingFang SC",sans-serif';
+        c.textAlign = 'left'; c.textBaseline = 'middle';
+        metaLines.forEach(t => {
+          c.fillText(clipLine(c, t, rightMaxW), rx, y + metaLH * 0.5);
+          y += metaLH;
+        });
+      }
+    }
+    c.restore();
+  }
+
+  // 网格卡片风格：白底卡片 + 顶部色条 + 大时间 + 双列字段网格，信息密度高、阅读清晰
+  function drawGrid(c, cw, ch, d, rows, u, fs) {
+    c.save();
+    const padX = u * 0.9, padY = u * 0.8;
+    const hasTitle = !!(fields.title && prjTitle);
+    const hasBrand = !!unicorn;
+    const hasHead = hasTitle || hasBrand;
+    const headH = hasHead ? fs * 2.1 : 0;
+    const showTime = !!fields.time;
+    const timeH = showTime ? u * 2.55 : 0;
+    const hasContent = !!(fields.content && content);
+    const contentH = hasContent ? fs * 2.0 : 0;
+    const cells = rows.filter(r => !(showTime && r[0] === labels.time));
+    const cols = cells.length > 1 ? 2 : 1;
+    const cellGap = u * 0.45;
+    const cellH = fs * 2.15;
+    const cellPadX = u * 0.45;
+    const cellRows = cells.length ? Math.ceil(cells.length / cols) : 0;
+    const labelFs = Math.max(8, Math.round(fs * 0.72));
+    const valFs = Math.round(fs * 0.98);
+    const dateTxt = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+    // 宽度测算
+    let maxCellW = 0;
+    cells.forEach(r => {
+      c.font = '500 ' + labelFs + 'px "PingFang SC",sans-serif';
+      const lw = c.measureText(k0(r[0])).width;
+      c.font = '600 ' + valFs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+      const vw = c.measureText(String(r[1])).width;
+      maxCellW = Math.max(maxCellW, lw, Math.min(vw, cw * 0.62));
+    });
+    const cellAreaNeed = cols === 2 ? (maxCellW + cellPadX * 2) * 2 + cellGap : (maxCellW + cellPadX * 2);
+    let headNeed = 0;
+    if (hasTitle) {
+      c.font = '700 ' + Math.round(fs * 1.25) + 'px "PingFang SC",sans-serif';
+      headNeed += c.measureText(prjTitle).width + u * 0.5 + fs * 0.6 + (hasBrand ? fs * 6 : 0);
+    } else if (hasBrand) headNeed += fs * 6;
+    let timeNeed = 0;
+    if (showTime) {
+      c.font = '700 ' + Math.round(fs * 1.9) + 'px "PingFang SC",sans-serif';
+      timeNeed = c.measureText(clock(d)).width + u * 0.6;
+      c.font = '600 ' + Math.round(fs * 0.95) + 'px "PingFang SC",sans-serif';
+      timeNeed += c.measureText(dateTxt).width;
+    }
+    let contentNeed = 0;
+    if (hasContent) {
+      c.font = '600 ' + Math.round(fs * 0.92) + 'px "PingFang SC",sans-serif';
+      contentNeed = c.measureText(k0(labels.content) + '：' + content).width + u * 0.8;
+    }
+    const bw = Math.min(cw - u * 1.6, Math.max(fs * 15, cellAreaNeed + padX * 2, headNeed + padX * 2, timeNeed + padX * 2, contentNeed + padX * 2));
+    const innerX = 0; // 占位，绘制前按实际 bx 计算
+    const bh = padY * 2 + headH + timeH + (hasContent ? contentH + u * 0.3 : 0) + cellRows * cellH + Math.max(0, cellRows - 1) * cellGap;
+    const pos = markAnchor(cw, ch, bw, bh, u * 1.0);
+    const bx = pos.bx, by = pos.by;
+    // 白底卡片 + 顶部色条
+    c.shadowColor = 'rgba(0,0,0,.4)'; c.shadowBlur = u * 0.75; c.shadowOffsetY = u * 0.16;
+    c.fillStyle = 'rgba(250,251,253,.96)';
+    c.beginPath(); c.roundRect ? c.roundRect(bx, by, bw, bh, u * 0.45) : c.rect(bx, by, bw, bh); c.fill();
+    c.shadowColor = 'transparent'; c.shadowBlur = 0; c.shadowOffsetY = 0;
+    c.save();
+    c.beginPath(); c.roundRect ? c.roundRect(bx, by, bw, bh, u * 0.45) : c.rect(bx, by, bw, bh); c.clip();
+    c.fillStyle = headColor; c.fillRect(bx, by, bw, Math.max(2, u * 0.22));
+    c.restore();
+    let y = by + padY;
+    if (hasHead) {
+      const cy = y + headH / 2 + u * 0.08;
+      if (hasTitle) {
+        c.fillStyle = headColor;
+        c.beginPath(); c.roundRect ? c.roundRect(bx + padX, cy - fs * 0.55, u * 0.28, fs * 1.1, u * 0.14) : c.rect(bx + padX, cy - fs * 0.55, u * 0.28, fs * 1.1); c.fill();
+        c.fillStyle = '#1a1a1a'; c.textAlign = 'left'; c.textBaseline = 'middle';
+        c.font = '700 ' + Math.round(fs * 1.25) + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+        const tmax = bw - padX * 2 - u * 0.55 - (hasBrand ? Math.min(bw * 0.48, fs * 7.4) : 0);
+        c.fillText(clipLine(c, prjTitle, Math.max(fs * 2, tmax)), bx + padX + u * 0.5, cy);
+      }
+      if (hasBrand) {
+        const pick = logoPick(false);
+        const bmaxW = Math.min(bw * 0.46, fs * 7.2);
+        if (pick) {
+          const box = fitLogo(pick.img, bmaxW, fs * 1.55);
+          c.drawImage(pick.img, bx + bw - padX - box.w, cy - box.h / 2, box.w, box.h);
+        } else {
+          c.fillStyle = '#e60012'; c.textAlign = 'right'; c.textBaseline = 'middle';
+          c.font = '700 ' + Math.round(fs * 1.0) + 'px "PingFang SC",sans-serif';
+          c.fillText(clipLine(c, brandText, bmaxW), bx + bw - padX, cy);
+        }
+      }
+      y += headH;
+    }
+    if (showTime) {
+      const cy = y + timeH / 2;
+      c.fillStyle = headColor; c.textAlign = 'left'; c.textBaseline = 'middle';
+      c.font = '700 ' + Math.round(fs * 1.9) + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+      const ts = clock(d);
+      c.fillText(ts, bx + padX, cy);
+      const tw = c.measureText(ts).width;
+      c.fillStyle = '#4b5563'; c.font = '600 ' + Math.round(fs * 0.95) + 'px "PingFang SC",sans-serif';
+      c.fillText(clipLine(c, dateTxt, bw - padX * 2 - tw - u * 0.6), bx + padX + tw + u * 0.6, cy);
+      y += timeH;
+    }
+    const innerX2 = bx + padX;
+    const innerW = bw - padX * 2;
+    if (hasContent) {
+      c.save();
+      c.globalAlpha = 0.1; c.fillStyle = headColor;
+      c.beginPath(); c.roundRect ? c.roundRect(innerX2, y, innerW, contentH, u * 0.24) : c.rect(innerX2, y, innerW, contentH); c.fill();
+      c.restore();
+      c.fillStyle = headColor; c.textAlign = 'left'; c.textBaseline = 'middle';
+      c.font = '600 ' + Math.round(fs * 0.92) + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+      c.fillText(clipLine(c, k0(labels.content) + '：' + content, innerW - u * 0.5), innerX2 + u * 0.3, y + contentH / 2);
+      y += contentH + u * 0.3;
+    }
+    const colW = (innerW - cellGap) / 2;
+    cells.forEach((r, i) => {
+      const row = Math.floor(i / cols), col = i % cols;
+      const lastOdd = (cols === 2 && i === cells.length - 1 && cells.length % 2 === 1);
+      const cwCell = lastOdd ? innerW : (cols === 2 ? colW : innerW);
+      const cx = innerX2 + (lastOdd ? 0 : col * (colW + cellGap));
+      const cyy = y + row * (cellH + cellGap);
+      c.fillStyle = 'rgba(15,23,42,.055)';
+      c.beginPath(); c.roundRect ? c.roundRect(cx, cyy, cwCell, cellH, u * 0.28) : c.rect(cx, cyy, cwCell, cellH); c.fill();
+      c.textAlign = 'left'; c.textBaseline = 'middle';
+      c.fillStyle = '#7a8494'; c.font = '500 ' + labelFs + 'px "PingFang SC",sans-serif';
+      c.fillText(clipLine(c, k0(r[0]), cwCell - cellPadX * 2), cx + cellPadX, cyy + cellH * 0.28);
+      c.fillStyle = '#1a1a1a'; c.font = '600 ' + valFs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+      c.fillText(clipLine(c, String(r[1]), cwCell - cellPadX * 2), cx + cellPadX, cyy + cellH * 0.70);
+    });
+    c.restore();
+  }
+
+  // 胶囊标签风格：圆角胶囊流式排布，品牌 / 标题 / 时间用强调色，其余半透明深色
+  function drawCapsule(c, cw, ch, d, rows, u, fs) {
+    c.save();
+    const pfs = Math.max(9, Math.round(fs));
+    const pillH = Math.round(pfs * 1.95);
+    const padH = pfs * 0.78;
+    const gap = u * 0.42;
+    const maxW = Math.max(pfs * 10, cw - u * 1.6);
+    const toks = [];
+    // 品牌胶囊：白底 + 深色 LOGO
+    if (unicorn && brandText) {
+      const pick = logoPick(false);
+      let tw = 0, logoBox = null;
+      if (pick && !pick.custom) {
+        const box = fitLogo(pick.img, Math.min(maxW * 0.5, pfs * 12), pfs * 1.0);
+        logoBox = { img: pick.img, w: box.w, h: box.h };
+        tw = box.w + padH * 1.3;
+      } else if (pick && pick.custom) {
+        const box = fitLogo(pick.img, Math.min(maxW * 0.36, pfs * 7), pfs * 1.0);
+        logoBox = { img: pick.img, w: box.w, h: box.h };
+        c.font = '600 ' + pfs + 'px "PingFang SC",sans-serif';
+        tw = box.w + pfs * 0.45 + c.measureText(brandText).width + padH * 1.2;
+      } else {
+        c.font = '700 ' + pfs + 'px "PingFang SC",sans-serif';
+        tw = c.measureText(brandText).width + padH * 2;
+      }
+      toks.push({ kind: 'brand', w: Math.min(maxW, tw), logo: logoBox, customText: !!(logoBox && pick.custom) });
+    }
+    if (fields.title && prjTitle) {
+      c.font = '600 ' + pfs + 'px "PingFang SC",sans-serif';
+      toks.push({ kind: 'title', text: prjTitle, w: Math.min(maxW, c.measureText(prjTitle).width + padH * 2) });
+    }
+    if (fields.content && content) {
+      const t = k0(labels.content) + '：' + content;
+      c.font = '600 ' + pfs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+      toks.push({ kind: 'content', text: t, w: Math.min(maxW, c.measureText(t).width + padH * 2) });
+    }
+    rows.forEach(r => {
+      const text = k0(r[0]) + '：' + r[1];
+      const isTime = fields.time && r[0] === labels.time;
+      c.font = (isTime ? '600 ' : '500 ') + pfs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+      toks.push({ kind: isTime ? 'time' : 'normal', text: text, w: Math.min(maxW, c.measureText(text).width + padH * 2) });
+    });
+    // 流式换行
+    const lines = [];
+    let cur = [], curW = 0;
+    toks.forEach(t => {
+      const add = cur.length ? gap + t.w : t.w;
+      if (cur.length && curW + add > maxW) { lines.push({ items: cur, w: curW }); cur = [t]; curW = t.w; }
+      else { cur.push(t); curW += add; }
+    });
+    if (cur.length) lines.push({ items: cur, w: curW });
+    const bh = lines.length * pillH + Math.max(0, lines.length - 1) * gap;
+    const bw = Math.max(fs * 4, ...lines.map(l => l.w));
+    const pos = markAnchor(cw, ch, bw, bh, u * 1.0);
+    const bx = pos.bx, by = pos.by;
+    c.textAlign = 'left'; c.textBaseline = 'middle';
+    lines.forEach((ln, li) => {
+      let x = bx;
+      const y = by + li * (pillH + gap);
+      ln.items.forEach(tk => {
+        c.save();
+        c.shadowColor = 'rgba(0,0,0,.35)'; c.shadowBlur = u * 0.35; c.shadowOffsetY = u * 0.1;
+        if (tk.kind === 'normal') c.fillStyle = 'rgba(15,18,26,.64)';
+        else if (tk.kind === 'brand') c.fillStyle = 'rgba(255,255,255,.95)';
+        else if (tk.kind === 'title') c.fillStyle = '#ff9f1c';
+        else c.fillStyle = headColor;
+        c.beginPath(); c.roundRect ? c.roundRect(x, y, tk.w, pillH, pillH / 2) : c.rect(x, y, tk.w, pillH); c.fill();
+        c.restore();
+        if (tk.kind === 'brand') {
+          if (tk.logo) {
+            const lx = tk.customText ? x + padH * 0.6 : x + (tk.w - tk.logo.w) / 2;
+            c.drawImage(tk.logo.img, lx, y + (pillH - tk.logo.h) / 2, tk.logo.w, tk.logo.h);
+            if (tk.customText) {
+              c.fillStyle = '#1a1a1a'; c.font = '600 ' + pfs + 'px "PingFang SC",sans-serif';
+              c.fillText(clipLine(c, brandText, tk.w - padH * 1.2 - tk.logo.w - pfs * 0.45 - pfs * 0.2), lx + tk.logo.w + pfs * 0.45, y + pillH / 2);
+            }
+          } else {
+            c.fillStyle = '#e60012'; c.font = '700 ' + pfs + 'px "PingFang SC",sans-serif';
+            c.fillText(clipLine(c, brandText, tk.w - padH * 2), x + padH, y + pillH / 2);
+          }
+        } else {
+          c.fillStyle = '#fff';
+          c.font = (tk.kind === 'normal' ? '500 ' : '600 ') + pfs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+          c.fillText(clipLine(c, tk.text, tk.w - padH * 2), x + padH, y + pillH / 2);
+        }
+        x += tk.w + gap;
+      });
+    });
+    c.restore();
+  }
+
+  // 单据票据风格：白底 + 左侧品牌色竖条 + 大标题 + 虚线分隔 + 施工内容提示条 + 键值行
+  function drawTicket(c, cw, ch, d, rows, u, fs) {
+    c.save();
+    const padX = u * 0.95, padY = u * 0.85;
+    const stripW = u * 0.42;
+    const hasTitle = !!(fields.title && prjTitle);
+    const hasBrand = !!unicorn;
+    const hasHead = hasTitle || hasBrand;
+    const headH = hasHead ? fs * 2.15 : 0;
+    const hasContent = !!(fields.content && content);
+    const contentH = hasContent ? fs * 2.0 : 0;
+    const rowH = fs * 1.68;
+    const labelFs = Math.max(8, Math.round(fs * 0.86));
+    const valFs = Math.round(fs * 0.96);
+    const gapLbl = fs * 0.7;
+    let labelW = 0, valW = 0;
+    rows.forEach(r => {
+      c.font = '500 ' + labelFs + 'px "PingFang SC",sans-serif';
+      labelW = Math.max(labelW, c.measureText(k0(r[0])).width);
+      c.font = '600 ' + valFs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+      valW = Math.max(valW, c.measureText(String(r[1])).width);
+    });
+    let headNeed = 0;
+    if (hasTitle) {
+      c.font = '700 ' + Math.round(fs * 1.35) + 'px "PingFang SC",sans-serif';
+      headNeed = c.measureText(prjTitle).width + (hasBrand ? fs * 7 : 0) + u * 0.8;
+    } else if (hasBrand) headNeed = fs * 6;
+    let contentNeed = 0;
+    if (hasContent) {
+      c.font = '600 ' + Math.round(fs * 0.92) + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+      contentNeed = c.measureText(k0(labels.content) + '：' + content).width + u * 1.0;
+    }
+    const innerNeed = Math.max(fs * 13, labelW + gapLbl + Math.min(valW, cw * 0.6), headNeed, contentNeed - stripW - padX * 2);
+    const bw = Math.min(cw - u * 1.6, Math.max(fs * 16, stripW + padX * 2 + innerNeed));
+    const bh = padY * 2 + headH + (hasHead ? u * 0.55 : 0) + (hasContent ? contentH + u * 0.45 : 0) + rows.length * rowH + (rows.length ? u * 0.25 : 0);
+    const pos = markAnchor(cw, ch, bw, bh, u * 1.0);
+    const bx = pos.bx, by = pos.by;
+    const contentX = bx + stripW + padX;
+    const contentW = bw - stripW - padX * 2;
+    // 白底卡片
+    c.shadowColor = 'rgba(0,0,0,.4)'; c.shadowBlur = u * 0.75; c.shadowOffsetY = u * 0.16;
+    c.fillStyle = 'rgba(255,255,255,.96)';
+    c.beginPath(); c.roundRect ? c.roundRect(bx, by, bw, bh, u * 0.35) : c.rect(bx, by, bw, bh); c.fill();
+    c.shadowColor = 'transparent'; c.shadowBlur = 0; c.shadowOffsetY = 0;
+    // 左侧竖条
+    c.save();
+    c.beginPath(); c.roundRect ? c.roundRect(bx, by, bw, bh, u * 0.35) : c.rect(bx, by, bw, bh); c.clip();
+    c.fillStyle = headColor; c.fillRect(bx, by, stripW, bh);
+    c.restore();
+    // 细描边
+    c.strokeStyle = 'rgba(0,0,0,.08)'; c.lineWidth = Math.max(1, u * 0.06);
+    c.beginPath();
+    if (c.roundRect) c.roundRect(bx + 0.5, by + 0.5, bw - 1, bh - 1, u * 0.35); else c.rect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+    c.stroke();
+    let y = by + padY;
+    if (hasHead) {
+      const cy = y + headH / 2;
+      if (hasTitle) {
+        c.fillStyle = '#1a1a1a'; c.textAlign = 'left'; c.textBaseline = 'middle';
+        c.font = '700 ' + Math.round(fs * 1.35) + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+        const tlMax = contentW - (hasBrand ? Math.min(contentW * 0.45, fs * 7) : 0);
+        c.fillText(clipLine(c, prjTitle, Math.max(fs * 2, tlMax)), contentX, cy);
+      }
+      if (hasBrand) {
+        const pick = logoPick(false);
+        const bmaxW = Math.min(contentW * 0.42, fs * 7);
+        if (pick) {
+          const box = fitLogo(pick.img, bmaxW, fs * 1.35);
+          c.drawImage(pick.img, contentX + contentW - box.w, cy - box.h / 2, box.w, box.h);
+        } else {
+          c.fillStyle = '#e60012'; c.textAlign = 'right'; c.textBaseline = 'middle';
+          c.font = '700 ' + Math.round(fs * 0.95) + 'px "PingFang SC",sans-serif';
+          c.fillText(clipLine(c, brandText, bmaxW), contentX + contentW, cy);
+        }
+      }
+      y += headH;
+      // 虚线分隔
+      c.save();
+      c.strokeStyle = 'rgba(0,0,0,.28)'; c.lineWidth = Math.max(1, u * 0.08);
+      c.setLineDash([u * 0.4, u * 0.3]);
+      c.beginPath(); c.moveTo(contentX, y + u * 0.28); c.lineTo(contentX + contentW, y + u * 0.28); c.stroke();
+      c.restore();
+      y += u * 0.55;
+    }
+    if (hasContent) {
+      c.save();
+      c.globalAlpha = 0.12; c.fillStyle = headColor;
+      c.beginPath(); c.roundRect ? c.roundRect(contentX, y, contentW, contentH, u * 0.22) : c.rect(contentX, y, contentW, contentH); c.fill();
+      c.restore();
+      c.fillStyle = headColor; c.textAlign = 'left'; c.textBaseline = 'middle';
+      c.font = '600 ' + Math.round(fs * 0.92) + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+      c.fillText(clipLine(c, k0(labels.content) + '：' + content, contentW - u * 0.5), contentX + u * 0.3, y + contentH / 2);
+      y += contentH + u * 0.45;
+    }
+    rows.forEach((r, i) => {
+      const cy = y + rowH / 2;
+      c.textAlign = 'left'; c.textBaseline = 'middle';
+      c.fillStyle = '#6b7280'; c.font = '500 ' + labelFs + 'px "PingFang SC",sans-serif';
+      c.fillText(clipLine(c, k0(r[0]), labelW + 1), contentX, cy);
+      c.fillStyle = '#1a1a1a'; c.font = '600 ' + valFs + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+      c.fillText(clipLine(c, String(r[1]), Math.max(fs, contentW - labelW - gapLbl)), contentX + labelW + gapLbl, cy);
+      if (i < rows.length - 1) { c.fillStyle = 'rgba(0,0,0,.07)'; c.fillRect(contentX, y + rowH - 0.5, contentW, 1); }
+      y += rowH;
+    });
+    c.restore();
+  }
+
   // 水印位置：右下/左下/右上/左上
   function markAnchor(cw, ch, bw, bh, margin) {
     let bx, by;
@@ -4026,6 +4513,10 @@
     else if (markStyle === 'brand') need = fs * 3.1 + (promoTitle ? fs * 1.67 : 0) + rows.length * fs * 1.45 + u * 0.4;
     else if (markStyle === 'simple') need = ((unicorn && brandText) ? fs * 1.5 : 0) + rows.length * fs * 1.62 + u * 0.6;
     else if (markStyle === 'clock') need = u * 3.4 * 1.15 + u * 1.0 * 1.75 + u * 0.95 * 1.5;
+    else if (markStyle === 'banner') need = (fields.title && prjTitle ? u * 2.4 : 0) + Math.max(u * 2.5 * 1.15 + fs * 1.5, (unicorn ? fs * 1.7 : 0) + (fields.place && place ? fs * 1.6 : 0) + (Math.ceil(rows.length / 2) + 1) * fs * 1.3) + u * 1.6;
+    else if (markStyle === 'grid') need = ((fields.title && prjTitle) || unicorn ? fs * 2.1 : 0) + (fields.time ? u * 2.6 : 0) + (fields.content && content ? fs * 2.4 : 0) + Math.ceil(Math.max(0, rows.length - (fields.time ? 1 : 0) + (fields.content && content ? 1 : 0)) / 2) * (fs * 2.15 + u * 0.45) + u * 1.7;
+    else if (markStyle === 'capsule') need = (Math.ceil((rows.length + 2) / 2) + 1) * (fs * 2.37) + u;
+    else if (markStyle === 'ticket') need = ((fields.title && prjTitle) || unicorn ? fs * 2.15 + u * 0.55 : 0) + (fields.content && content ? fs * 2.45 : 0) + rows.length * fs * 1.68 + u * 2.0;
     else need = fs * 2 + (fields.content && content ? fs * 1.9 : 0) + rows.length * fs * 1.5 + u * 0.6;
     let k = 1;
     if (need > availH) k = availH / need;
@@ -4039,6 +4530,10 @@
     else if (markStyle === 'brand') drawBrand(c, cw, ch, d, uu, ff);
     else if (markStyle === 'compact') drawCompact(c, cw, ch, d, uu, ff);
     else if (markStyle === 'clock') drawClock(c, cw, ch, d, uu, ff);
+    else if (markStyle === 'banner') drawBanner(c, cw, ch, d, rows, uu, ff);
+    else if (markStyle === 'grid') drawGrid(c, cw, ch, d, rows, uu, ff);
+    else if (markStyle === 'capsule') drawCapsule(c, cw, ch, d, rows, uu, ff);
+    else if (markStyle === 'ticket') drawTicket(c, cw, ch, d, rows, uu, ff);
     else drawCard(c, cw, ch, d, rows, uu, ff);
     c.restore();
   }
@@ -6021,7 +6516,42 @@
     { id: 'survey2', name: '现场勘察', style: 'simple', title: '现场勘察', content: '拟建站点 · 杆路勘察', head: '#7b3fa0', contentBg: '', unicorn: true, owner: '勘察人：赵六 · D4402', note: '', bearing: '', promo: '', slogan: '', brandText: '中国联通', markPos: 'bl', markScale: 0.85,
       fields: { title: false, time: true, week: true, weather: true, place: true, coord: true, elevation: true, bearing: false, owner: true, note: true, content: true, brand: true, anti: false, humidity: false, wind: false, lunar: false, festival: false } },
     { id: 'warehouse', name: '仓储出入', style: 'card', title: '仓储出入', content: '光缆盘 · 500 米', head: '#6b7280', contentBg: '#e5e7eb', unicorn: false, owner: '仓管：孙七 · E5501', note: '出入库单 CK-2026-121', bearing: '', promo: '', slogan: '', brandText: '中国联通', markPos: 'bl', markScale: 0.85,
-      fields: { title: true, time: true, week: false, weather: false, place: true, coord: false, elevation: false, bearing: false, owner: true, note: true, content: true, brand: false, anti: false, humidity: false, wind: false, lunar: false, festival: false } }
+      fields: { title: true, time: true, week: false, weather: false, place: true, coord: false, elevation: false, bearing: false, owner: true, note: true, content: true, brand: false, anti: false, humidity: false, wind: false, lunar: false, festival: false } },
+    // ===== 新增版式模板：底部横幅 / 网格卡片 / 胶囊标签 / 工单票据 =====
+    { id: 'safety', name: '安全巡检', style: 'banner', title: '安全巡检', content: '消防通道畅通 · 无隐患', head: '#e65100', contentBg: '', unicorn: true, owner: '巡检人：张伟 · A1024', note: '巡检单 XJ-2026-1216', bearing: '', promo: '', slogan: '', brandText: '中国联通', markPos: 'bl', markScale: 0.85,
+      fields: { title: true, time: true, week: true, weather: true, place: true, coord: false, elevation: false, bearing: false, owner: true, note: true, content: true, brand: true, anti: false, humidity: false, wind: false, lunar: false, festival: false } },
+    { id: 'accept', name: '竣工验收', style: 'banner', title: '竣工验收', content: '光缆入户 · 验收合格', head: '#2e7d32', contentBg: '', unicorn: true, owner: '验收人：李工 · A1024', note: '验收单 YS-2026-012', bearing: '', promo: '', slogan: '', brandText: '中国联通', markPos: 'bl', markScale: 0.85,
+      fields: { title: true, time: true, week: false, weather: true, place: true, coord: false, elevation: false, bearing: false, owner: true, note: true, content: true, brand: true, anti: false, humidity: false, wind: false, lunar: false, festival: false } },
+    { id: 'signin', name: '装维签到', style: 'banner', title: '装维签到', content: '宽带装维 · 现场签到', head: '#1565c0', contentBg: '', unicorn: true, owner: '装维员：王强 · B2201', note: '', bearing: '', promo: '', slogan: '', brandText: '中国联通', markPos: 'bl', markScale: 0.85,
+      fields: { title: true, time: true, week: true, weather: true, place: true, coord: false, elevation: false, bearing: false, owner: true, note: false, content: true, brand: true, anti: false, humidity: false, wind: false, lunar: false, festival: false } },
+    { id: 'vehicle', name: '车辆出行', style: 'banner', title: '车辆出行', content: '皖A·8K216 · 出车检查', head: '#37474f', contentBg: '', unicorn: false, owner: '驾驶人：张伟', note: '里程 128560 km', bearing: '', promo: '', slogan: '', brandText: '中国联通', markPos: 'bl', markScale: 0.85,
+      fields: { title: true, time: true, week: true, weather: true, place: true, coord: false, elevation: false, bearing: false, owner: true, note: true, content: true, brand: false, anti: false, humidity: false, wind: false, lunar: false, festival: false } },
+    { id: 'station', name: '基站维护', style: 'grid', title: '基站维护', content: 'BBU 巡检 · 天馈检查', head: '#0f6f8c', contentBg: '', unicorn: true, owner: '维护人：张伟 · A1024', note: '站点号 JZ-2026-038', bearing: '', promo: '', slogan: '', brandText: '中国联通', markPos: 'bl', markScale: 0.85,
+      fields: { title: true, time: true, week: true, weather: true, place: true, coord: true, elevation: true, bearing: false, owner: true, note: true, content: true, brand: true, anti: false, humidity: false, wind: false, lunar: false, festival: false } },
+    { id: 'device', name: '设备巡检', style: 'grid', title: '设备巡检', content: 'ONU / 光猫运行正常', head: '#6a1b9a', contentBg: '', unicorn: true, owner: '巡检人：赵六 · D4402', note: '设备编号 ONU-88231', bearing: '', promo: '', slogan: '', brandText: '中国联通', markPos: 'bl', markScale: 0.85,
+      fields: { title: true, time: true, week: false, weather: true, place: true, coord: true, elevation: false, bearing: false, owner: true, note: true, content: true, brand: true, anti: false, humidity: false, wind: false, lunar: false, festival: false } },
+    { id: 'quality', name: '质量抽检', style: 'grid', title: '质量抽检', content: '抽检 3 户 · 全部合格', head: '#00695c', contentBg: '', unicorn: true, owner: '质检员：孙七 · E5501', note: '抽检单 ZJ-2026-056', bearing: '', promo: '', slogan: '', brandText: '中国联通', markPos: 'bl', markScale: 0.85,
+      fields: { title: true, time: true, week: true, weather: true, place: true, coord: false, elevation: false, bearing: false, owner: true, note: true, content: true, brand: true, anti: false, humidity: false, wind: false, lunar: false, festival: false } },
+    { id: 'training', name: '培训记录', style: 'grid', title: '培训记录', content: '装维安全操作培训', head: '#283593', contentBg: '', unicorn: false, owner: '讲师：张伟', note: '参训 26 人', bearing: '', promo: '', slogan: '', brandText: '中国联通', markPos: 'bl', markScale: 0.85,
+      fields: { title: true, time: true, week: true, weather: false, place: true, coord: false, elevation: false, bearing: false, owner: true, note: true, content: true, brand: false, anti: false, humidity: false, wind: false, lunar: false, festival: false } },
+    { id: 'asset', name: '资产登记', style: 'grid', title: '资产登记', content: '光功率计 · 资产编号 ZC-0921', head: '#5d4037', contentBg: '', unicorn: true, owner: '登记人：孙七 · E5501', note: '存放点：器材库 A 区', bearing: '', promo: '', slogan: '', brandText: '中国联通', markPos: 'bl', markScale: 0.85,
+      fields: { title: true, time: true, week: false, weather: false, place: true, coord: false, elevation: false, bearing: false, owner: true, note: true, content: true, brand: true, anti: false, humidity: false, wind: false, lunar: false, festival: false } },
+    { id: 'outdoor', name: '外勤打卡', style: 'capsule', title: '外勤打卡', content: '', head: '#2f7cf6', contentBg: '', unicorn: false, owner: '张伟', note: '客户回访', bearing: '', promo: '', slogan: '', brandText: '中国联通', markPos: 'bl', markScale: 0.85,
+      fields: { title: true, time: true, week: true, weather: true, place: true, coord: false, elevation: false, bearing: false, owner: true, note: true, content: false, brand: false, anti: false, humidity: false, wind: false, lunar: false, festival: false } },
+    { id: 'speed', name: '宽带测速', style: 'capsule', title: '宽带测速', content: '下行 512Mbps · 上行 58Mbps', head: '#00897b', contentBg: '', unicorn: true, owner: '装机人：李四 · B2201', note: '宽带账号 0551-88xxxx', bearing: '', promo: '', slogan: '', brandText: '中国联通', markPos: 'bl', markScale: 0.85,
+      fields: { title: true, time: true, week: false, weather: false, place: true, coord: false, elevation: false, bearing: false, owner: true, note: true, content: true, brand: true, anti: false, humidity: false, wind: false, lunar: false, festival: false } },
+    { id: 'meeting', name: '会议记录', style: 'capsule', title: '会议记录', content: '装维班组周例会', head: '#455a64', contentBg: '', unicorn: false, owner: '主持：张伟', note: '参会 8 人', bearing: '', promo: '', slogan: '', brandText: '中国联通', markPos: 'bl', markScale: 0.85,
+      fields: { title: true, time: true, week: true, weather: false, place: true, coord: false, elevation: false, bearing: false, owner: true, note: true, content: true, brand: false, anti: false, humidity: false, wind: false, lunar: false, festival: false } },
+    { id: 'visit', name: '客户回访', style: 'capsule', title: '客户回访', content: '满意 · 已指导使用', head: '#ef6c00', contentBg: '', unicorn: true, owner: '回访人：王五', note: '客户：李女士', bearing: '', promo: '', slogan: '', brandText: '中国联通', markPos: 'bl', markScale: 0.85,
+      fields: { title: true, time: true, week: false, weather: false, place: true, coord: false, elevation: false, bearing: false, owner: true, note: true, content: true, brand: true, anti: false, humidity: false, wind: false, lunar: false, festival: false } },
+    { id: 'workorder', name: '施工工单', style: 'ticket', title: '施工工单', content: '新装宽带 · 光猫已调测', head: '#c62828', contentBg: '', unicorn: true, owner: '施工人：张伟 · A1024', note: '工单号 GD-2026-0087', bearing: '', promo: '', slogan: '', brandText: '中国联通', markPos: 'bl', markScale: 0.85,
+      fields: { title: true, time: true, week: false, weather: false, place: true, coord: true, elevation: false, bearing: false, owner: true, note: true, content: true, brand: true, anti: false, humidity: false, wind: false, lunar: false, festival: false } },
+    { id: 'hazard', name: '隐患上报', style: 'ticket', title: '隐患上报', content: '井盖破损 · 已设置警示', head: '#e65100', contentBg: '', unicorn: false, owner: '上报人：张伟 · A1024', note: '隐患编号 YH-2026-019', bearing: '', promo: '', slogan: '', brandText: '中国联通', markPos: 'br', markScale: 0.85,
+      fields: { title: true, time: true, week: true, weather: true, place: true, coord: true, elevation: false, bearing: false, owner: true, note: true, content: true, brand: false, anti: false, humidity: false, wind: false, lunar: false, festival: false } },
+    { id: 'inventory', name: '物资盘点', style: 'ticket', title: '物资盘点', content: '光缆盘 500 米 × 4 盘', head: '#4e342e', contentBg: '', unicorn: false, owner: '盘点人：孙七 · E5501', note: '盘点单 PD-2026-121', bearing: '', promo: '', slogan: '', brandText: '中国联通', markPos: 'bl', markScale: 0.85,
+      fields: { title: true, time: true, week: false, weather: false, place: true, coord: false, elevation: false, bearing: false, owner: true, note: true, content: true, brand: false, anti: true, humidity: false, wind: false, lunar: false, festival: false } },
+    { id: 'fire', name: '消防检查', style: 'ticket', title: '消防检查', content: '灭火器压力正常 · 通道畅通', head: '#b71c1c', contentBg: '', unicorn: true, owner: '检查人：张伟', note: '检查点：办公楼 3F', bearing: '', promo: '', slogan: '', brandText: '中国联通', markPos: 'bl', markScale: 0.85,
+      fields: { title: true, time: true, week: true, weather: true, place: true, coord: false, elevation: false, bearing: false, owner: true, note: true, content: true, brand: true, anti: false, humidity: false, wind: false, lunar: false, festival: false } }
   ];
 
   // 自建模板存本机，与内置模板分开
@@ -6256,7 +6786,7 @@
     set('valQuality', QUALITY_LABEL[quality] || '原图');
     refreshZoomMode();
   }
-  const STYLE_NAMES = { clock: '时间地点', compact: '紧凑定位', brand: '品牌宣传', card: '工程卡片', simple: '简洁叠加' };
+  const STYLE_NAMES = { clock: '时间地点', compact: '紧凑定位', brand: '品牌宣传', card: '工程卡片', simple: '简洁叠加', banner: '底部横幅', grid: '网格卡片', capsule: '胶囊标签', ticket: '工单票据' };
   const POS_NAMES = { bl: '左下', br: '右下', tl: '左上', tr: '右上' };
 
   // ===== 单字段编辑面板 =====
