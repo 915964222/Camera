@@ -1,7 +1,7 @@
 {
-  "versionCode": 28,
-  "versionName": "1.9.1",
-  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.1_debug.apk?sharecode=QZM4JCRY6A",
-  "notes": "v1.9.1：照片取景与快门提速——水印按秒缓存不再每帧重绘，按下快门即时闪光反馈，美颜出图半分辨率模糊，镜头响应更快。",
-  "size": 4365746
+  "versionCode": 29,
+  "versionName": "1.9.2",
+  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.2_debug.apk?sharecode=QZM4JCRY6A",
+  "notes": "v1.9.2：取景丝滑升级——画面改由视频元素原生显示，不再每帧拷贝视频帧进画布，镜头跟手度大幅提升；成片画质不变。",
+  "size": 4366226
 }

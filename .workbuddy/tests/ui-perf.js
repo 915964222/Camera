@@ -50,6 +50,20 @@ const FAKE = () => {
   ok('水印按秒缓存（1.2s 内重绘 <= 5 次）', c - a <= 5 && c - a >= 1, `${a} → ${c}`);
   ok('取景循环仍在渲染', await p.evaluate(() => document.getElementById('canvas').width > 0));
 
+  // 1b. 视频直通：取景画面由 video 元素原生合成，canvas 不再每帧 drawImage 视频帧
+  ok('视频直通已启用', await p.evaluate(() => window.__zw.directMode === true));
+  const videoDraws = await p.evaluate(async () => {
+    // 统计 1 秒内以 <video> 为源的 drawImage 调用：直通时应为 0
+    const c2 = document.getElementById('canvas').getContext('2d');
+    const orig = c2.drawImage;
+    let n = 0;
+    c2.drawImage = function (src) { if (src && src.tagName === 'VIDEO') n++; return orig.apply(this, arguments); };
+    await new Promise(r => setTimeout(r, 1000));
+    c2.drawImage = orig;
+    return n;
+  });
+  ok('取景 1s 内画布不拷贝视频帧（0 次）', videoDraws === 0, 'videoDraws=' + videoDraws);
+
   // 2. 配置变更立即刷新水印
   const before = await p.evaluate(() => window.__wmPaints || 0);
   await p.evaluate(() => window.__zw.saveConfig());

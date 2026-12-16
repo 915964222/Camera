@@ -1895,6 +1895,8 @@
   function applyPreviewMirror() {
     try {
       video.style.transform = mirrorActive(video) ? 'scaleX(-1)' : '';
+      // 直通模式的 CSS 缓存要失效，下一帧按新镜像重算（含变焦叠加）
+      directStyleKey = '';
     } catch (e) { }
   }
   let zoomNative = false;      // 本次是否真的用上了原生变焦
@@ -3885,16 +3887,21 @@
   const wmCtx = wmCanvas.getContext('2d');
   let wmRev = 0, wmKey = '';
   function invalidateWatermark() { wmRev++; wmKey = ''; }
-  function paintWatermark(cw, ch, d) {
+  // direct=true（视频直通）：只有秒数变了才碰一次主画布，其余帧完全不绘制，
+  // 画面交给 video 元素原生合成 —— 这是取景丝滑的关键。
+  // direct=false（编辑态）：画布每帧重画视频帧，水印要每帧重贴。
+  function paintWatermark(cw, ch, d, direct) {
     const key = cw + 'x' + ch + '|' + Math.floor(d.getTime() / 1000) + '|' + wmRev;
-    if (key !== wmKey) {
+    const changed = key !== wmKey;
+    if (changed) {
       if (wmCanvas.width !== cw || wmCanvas.height !== ch) { wmCanvas.width = cw; wmCanvas.height = ch; }
       wmCtx.clearRect(0, 0, cw, ch);
       drawMark(wmCtx, cw, ch, d);
       wmKey = key;
       window.__wmPaints = (window.__wmPaints || 0) + 1;
+      if (direct) { ctx.clearRect(0, 0, cw, ch); ctx.drawImage(wmCanvas, 0, 0); }
     }
-    ctx.drawImage(wmCanvas, 0, 0);
+    if (!direct) ctx.drawImage(wmCanvas, 0, 0);
   }
 
   // 照片编辑：滤镜 + 亮度/对比度/饱和度 + 旋转 + 翻转
@@ -3955,6 +3962,7 @@
   }
   function applyLiveView() {
     video.style.filter = liveViewCss();
+    directStyleKey = '';   // 直通模式下一帧重算滤镜（含美颜 blur）
   }
 
   // 用当前画面截一张方图，作为滤镜缩略图的底图（没画面时退回渐变色块）
@@ -4122,51 +4130,52 @@
   window.addEventListener('resize', () => { measureCanvas(true); invalidateWatermark(); });
   window.addEventListener('orientationchange', () => setTimeout(() => { measureCanvas(true); invalidateWatermark(); }, 300));
 
+  // 视频直通：video 元素原生显示摄像头画面（浏览器合成线程处理，不占 JS 主线程），
+  // canvas 变成只叠水印的透明层。取景时除水印秒变外几乎零绘制 —— 这是丝滑的关键。
+  // 只有「照片模式 + 实时流 + 无照片编辑」才直通；编辑态仍需 canvas 合成画面，走老路径。
+  let directMode = false, directStyleKey = '';
+  function updateDirectStyle(mir, z) {
+    // 镜像用 scaleX(-1)，数码变焦用 scale(z)；原生变焦由硬件完成，CSS 不再叠
+    const tf = (mir ? 'scaleX(-1)' : '') + (z > 1 ? (mir ? ' ' : '') + 'scale(' + z + ')' : '');
+    const css = liveViewCss();
+    const b = BEAUTY_LEVELS[beautyLevel];
+    // 取景美颜用单层 CSS blur（GPU 合成，够顺滑）；成片仍走两段式保质感
+    const fx = (b && b.blur > 0) ? (css === 'none' ? '' : css + ' ') + 'blur(' + (b.blur * 0.42).toFixed(1) + 'px)' : css;
+    const key = tf + '|' + fx;
+    if (key !== directStyleKey) {
+      directStyleKey = key;
+      video.style.transform = tf;
+      video.style.filter = fx;
+    }
+  }
+
   function preview() {
     if (mode === 'video') return;
     if (!source || (source.readyState !== undefined && source.readyState < 2)) return;
-    const sw = source.videoWidth || source.naturalWidth;
-    const sh = source.videoHeight || source.naturalHeight;
-    if (!sw || !sh) return;
     measureCanvas(false);
     const cw = viewW, ch = viewH;
     if (!cw || !ch) return;
     if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; invalidateWatermark(); }
     const editing = editState.filter !== 'none' || editState.bright || editState.contrast || editState.satur || editState.rotate || editState.flip;
-    if (editing) {
-      // drawEdited 内部已合并实时滤镜/美颜
-      drawEdited(source, canvas, sw, sh, cw, ch);
-    } else {
-      // 实时滤镜与美颜作用在 canvas 上（canvas 覆盖在 video 之上）
-      const liveCss = liveViewCss();
-      const b = BEAUTY_LEVELS[beautyLevel];
-      const box = fitCover(cw, ch, sw, sh);
-      // 数码变焦：以画面中心为锚点把源图放大，超出画布的部分自然裁掉
-      const z = zoomDraw();
-      const bw = box.w * z, bh = box.h * z;
-      const bx = box.x - (bw - box.w) / 2, by = box.y - (bh - box.h) / 2;
-      // 只翻转画面本身，水印在 restore 之后另画，文字始终是正的
-      const mir = mirrorActive(source);
-      // 模糊基准按 ~1000px 画布调的，画布更大时等比放大才有效果
-      const blurPx = b && b.blur > 0 ? (b.blur * Math.max(1, cw / 1000)).toFixed(1) : 0;
-      const drawFrame = (f) => {
-        ctx.filter = f;
-        if (mir) { ctx.save(); ctx.translate(cw, 0); ctx.scale(-1, 1); }
-        ctx.drawImage(source, bx, by, bw, bh);
-        if (mir) ctx.restore();
-        ctx.filter = 'none';
-      };
-      if (blurPx) {
-        // 两段式磨皮：模糊帧打底，清晰帧按 mix 叠上去（轮廓保留，纹理糊掉）
-        drawFrame((liveCss === 'none' ? '' : liveCss + ' ') + 'blur(' + blurPx + 'px)');
-        ctx.globalAlpha = b.mix;
-        drawFrame(liveCss);
-        ctx.globalAlpha = 1;
-      } else {
-        drawFrame(liveCss);
-      }
+    const canDirect = !editing && source === video && !!stream;
+    if (canDirect !== directMode) {
+      directMode = canDirect;
+      if (!directMode) { video.style.transform = ''; video.style.filter = 'none'; directStyleKey = ''; }
+      // 切模式必须重画水印层：直通时画布只剩水印，编辑态画布要整帧重铺
+      invalidateWatermark();
     }
-    paintWatermark(cw, ch, currentTime());
+    if (canDirect) {
+      // 摄像头画面由 video 原生铺满（object-fit:cover），JS 只维护 CSS 参数
+      updateDirectStyle(mirrorActive(video), zoomDraw());
+      paintWatermark(cw, ch, currentTime(), true);
+      return;
+    }
+    // 编辑态：画布合成视频帧（drawEdited 已合并实时滤镜/美颜/旋转/翻转）
+    const sw = source.videoWidth || source.naturalWidth;
+    const sh = source.videoHeight || source.naturalHeight;
+    if (!sw || !sh) return;
+    drawEdited(source, canvas, sw, sh, cw, ch);
+    paintWatermark(cw, ch, currentTime(), false);
   }
   // 取景循环：高刷屏上限制到约 60fps，避免无谓的全尺寸 drawImage 叠水印
   let lastFrame = 0;
@@ -6823,6 +6832,7 @@
     get updateUrl() { return updateUrl; }, set updateUrl(v) { updateUrl = v; },
     get wmPaints() { return window.__wmPaints || 0; },
     get lastShotMs() { return window.__lastShotMs || 0; },
+    get directMode() { return directMode; },
     get appVerCode() { return appVerCode; }, get appVerName() { return appVerName; },
     get upInfo() { return upInfo; },
     get mode() { return mode; },
