@@ -1,7 +1,7 @@
 {
   "versionCode": 26,
   "versionName": "1.8.9",
-  "apkUrl": "https://raw.githubusercontent.com/915964222/Camera/master/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.8.9_debug.apk",
+  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.8.9_debug.apk?sharecode=QZM4JCRY6A",
   "notes": "v1.8.9：新增 App 在线升级（检查新版本→提示→下载→安装）；此前含定位修复、高德门牌级详细地址、联网自动校时。",
   "size": 4362727
 }
