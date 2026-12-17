@@ -981,38 +981,77 @@
     100% { transform: scale(.94); opacity: .85; }
   }
 
-  /* ===== 在线升级：居中圆角卡片 + 云朵/火箭插画 + 蓝色胶囊按钮 ===== */
-  #updateSheet { align-items: center; justify-content: center; padding: 46px 18px 18px; }
+  /* ===== 在线升级：居中圆角主题卡片 + 云朵/星点/火箭插画 + 蓝色渐变胶囊按钮 ===== */
+  #updateSheet { align-items: center; justify-content: center; padding: 54px 18px 18px; }
   .up-wrap { position: relative; width: min(86vw, 330px); }
   .up-close {
     position: absolute; top: -46px; right: 0; z-index: 3;
     width: 34px; height: 34px; border-radius: 50%; border: none;
-    background: rgba(255,255,255,.92); color: #2a2f38;
+    background: rgba(255,255,255,.94); color: #2a2f38;
     display: grid; place-items: center; cursor: pointer; padding: 0;
-    box-shadow: 0 4px 14px rgba(0,0,0,.22);
+    box-shadow: 0 4px 14px rgba(0,0,0,.22), inset 0 0 0 1px rgba(255,255,255,.8);
     transition: transform .12s, background .15s;
   }
   .up-close:active { transform: scale(.92); background: #fff; }
   .up-close svg { width: 16px; height: 16px; display: block; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
   .up-card {
-    position: relative; width: 100%; background: #fff; border-radius: 22px;
-    box-shadow: 0 18px 50px rgba(3,10,30,.38);
-    animation: upPop .3s cubic-bezier(.22,1.28,.36,1);
+    position: relative; width: 100%; background-color: #fff;
+    background-image: linear-gradient(180deg, #ffffff 0%, #fbfdff 55%, #f3f8ff 100%);
+    border-radius: 24px;
+    box-shadow: 0 24px 60px rgba(3,10,30,.46), 0 4px 14px rgba(3,10,30,.2);
+    animation: upPop .32s cubic-bezier(.22,1.28,.36,1);
+  }
+  .up-card::before {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.2px;
+    background: linear-gradient(160deg, rgba(255,255,255,.98) 0%, rgba(143,184,255,.5) 34%, rgba(255,255,255,.12) 68%, rgba(143,184,255,.4) 100%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor; mask-composite: exclude;
+    pointer-events: none; z-index: 4;
   }
   @keyframes upPop {
     from { transform: scale(.86) translateY(14px); opacity: 0; }
     to { transform: none; opacity: 1; }
   }
   .up-hero {
-    position: relative; height: 86px; border-radius: 22px 22px 0 0; overflow: hidden;
-    background: linear-gradient(180deg, #c6e2ff 0%, #e4f2ff 58%, #ffffff 100%);
+    position: relative; height: 100px; border-radius: 24px 24px 0 0; overflow: hidden;
+    background:
+      radial-gradient(120px 86px at 50% 16%, rgba(255,255,255,.96) 0%, rgba(255,255,255,0) 72%),
+      linear-gradient(168deg, #a6d1ff 0%, #cbe7ff 36%, #e8f4ff 66%, #ffffff 100%);
   }
-  .up-hero svg { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 62px; display: block; }
-  .up-star { position: absolute; border-radius: 50%; background: rgba(255,255,255,.85); }
+  .up-hero::after {
+    content: ""; position: absolute; left: 50%; top: -42px; width: 196px; height: 196px;
+    transform: translateX(-50%); border-radius: 50%; pointer-events: none; opacity: .75;
+    background: repeating-radial-gradient(circle, rgba(255,255,255,.32) 0 1.5px, rgba(255,255,255,0) 1.5px 26px);
+  }
+  .up-hero svg.cloud { position: absolute; left: -8px; right: -8px; bottom: 0; width: calc(100% + 16px); height: 66px; display: block; }
+  .up-hero svg.cloud.back { opacity: .8; animation: upDrift 9s ease-in-out infinite alternate; }
+  .up-hero svg.cloud.front { animation: upDrift 7s ease-in-out infinite alternate-reverse; }
+  @keyframes upDrift { from { transform: translateX(-7px); } to { transform: translateX(7px); } }
+  .up-star {
+    position: absolute; border-radius: 50%; background: #fff;
+    box-shadow: 0 0 6px rgba(255,255,255,.95);
+    animation: upTwinkle 2.2s ease-in-out infinite;
+  }
+  .up-star:nth-child(2n) { animation-delay: .7s; }
+  .up-star:nth-child(3n) { animation-delay: 1.35s; }
+  @keyframes upTwinkle {
+    0%, 100% { opacity: .35; transform: scale(.7); }
+    50% { opacity: 1; transform: scale(1.2); }
+  }
+  .up-halo {
+    position: absolute; left: 50%; top: -36px; z-index: 1; width: 152px; height: 152px; margin-left: -76px;
+    border-radius: 50%; pointer-events: none;
+    background: radial-gradient(circle, rgba(255,255,255,.96) 0%, rgba(158,200,255,.55) 32%, rgba(158,200,255,0) 68%);
+    animation: upHalo 2.8s ease-in-out infinite;
+  }
+  @keyframes upHalo {
+    0%, 100% { opacity: .72; transform: scale(.94); }
+    50% { opacity: 1; transform: scale(1.05); }
+  }
   .up-rocket {
     position: absolute; left: 50%; top: -42px; z-index: 2;
     width: 78px; height: 104px; margin-left: -50px;
-    filter: drop-shadow(0 8px 10px rgba(47,109,240,.22));
+    filter: drop-shadow(0 10px 12px rgba(47,109,240,.26));
     animation: upFloat 2.8s ease-in-out infinite;
   }
   .up-rocket svg { width: 100%; height: 100%; display: block; position: static; }
@@ -1020,38 +1059,66 @@
     0%, 100% { transform: translateY(0); }
     50% { transform: translateY(-5px); }
   }
-  .up-body { padding: 2px 22px 20px; text-align: center; }
+  .up-body { padding: 4px 20px 22px; text-align: center; }
   .up-body h3 {
-    font-size: 21px; font-weight: 800; color: #12151a; letter-spacing: .4px;
+    font-size: 22px; font-weight: 800; letter-spacing: .4px;
     padding: 2px 0 0; line-height: 1.3;
+    background: linear-gradient(180deg, #0d2c66 0%, #2f6df0 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
   }
-  .up-meta { font-size: 11.5px; color: var(--sub); margin: 6px 0 12px; line-height: 1.5; }
-  .up-notes { max-height: 32vh; overflow-y: auto; -webkit-overflow-scrolling: touch; text-align: left; }
-  .up-list { list-style: none; margin: 0; padding: 0 2px; }
+  .up-meta {
+    display: flex; flex-direction: column; align-items: center; gap: 1px;
+    width: fit-content; max-width: 100%; margin: 9px auto 13px; padding: 7px 14px;
+    font-size: 11.5px; line-height: 1.55; color: #4a6aa8;
+    background: linear-gradient(180deg, #f4f9ff 0%, #e8f1ff 100%);
+    border: 1px solid rgba(47,109,240,.14); border-radius: 14px;
+  }
+  .up-meta-size { font-size: 10.5px; color: #7b93bd; }
+  .up-notes { max-height: 32vh; overflow-y: auto; -webkit-overflow-scrolling: touch; text-align: left; padding: 1px; }
+  .up-list { list-style: none; margin: 0; padding: 0; }
   .up-list li {
-    position: relative; padding-left: 15px; margin: 3px 0;
-    font-size: 13.5px; line-height: 1.72; color: #3b4250;
+    position: relative; padding: 8px 12px 8px 30px; margin: 7px 0;
+    font-size: 13.5px; line-height: 1.6; color: #35405a;
+    background: linear-gradient(180deg, #f8fbff 0%, #f1f7ff 100%);
+    border: 1px solid rgba(47,109,240,.09); border-radius: 12px;
   }
   .up-list li::before {
-    content: ""; position: absolute; left: 2px; top: .78em;
-    width: 4.5px; height: 4.5px; border-radius: 50%; background: #8b95a6;
+    content: ""; position: absolute; left: 12px; top: 50%; width: 8px; height: 8px; margin-top: -4px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #7fb2ff 0%, #2f6df0 100%);
+    box-shadow: 0 0 0 3px rgba(47,109,240,.12);
   }
   .up-prog { margin-top: 12px; text-align: center; }
-  .up-prog-track { height: 7px; border-radius: 4px; background: #e8eefb; overflow: hidden; }
-  #upProgBar { height: 100%; width: 0; border-radius: 4px; background: linear-gradient(90deg, #5a95ff, #2f6df0); transition: width .2s; }
+  .up-prog-track {
+    height: 8px; border-radius: 4px; background: #e6eefc; overflow: hidden;
+    box-shadow: inset 0 1px 2px rgba(47,109,240,.08);
+  }
+  #upProgBar { height: 100%; width: 0; border-radius: 4px; background: linear-gradient(90deg, #6aa6ff, #2f6df0); transition: width .2s; }
   #upProgText { font-size: 11.5px; color: var(--ink2); margin-top: 6px; }
   .up-btn {
+    position: relative; overflow: hidden;
     display: flex; align-items: center; justify-content: center;
-    width: 100%; min-height: 48px; margin-top: 16px; padding: 13px 16px;
+    width: 100%; min-height: 50px; margin-top: 16px; padding: 13px 16px;
     border: none; border-radius: 999px; cursor: pointer;
-    background: linear-gradient(180deg, #4f8dff 0%, #2f6df0 100%);
+    background: linear-gradient(135deg, #5b9bff 0%, #2f6df0 52%, #2457d6 100%);
     color: #fff; font-size: 16px; font-weight: 700; font-family: inherit; letter-spacing: .6px;
-    box-shadow: 0 8px 18px rgba(47,109,240,.32);
+    box-shadow: 0 10px 22px rgba(47,109,240,.34), inset 0 1px 0 rgba(255,255,255,.35);
     transition: transform .12s, filter .15s, opacity .15s;
+  }
+  .up-btn::after {
+    content: ""; position: absolute; top: 0; left: -70%; width: 45%; height: 100%;
+    background: linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,.42), rgba(255,255,255,0));
+    transform: skewX(-22deg); animation: upSheen 2.8s ease-in-out infinite; pointer-events: none;
+  }
+  @keyframes upSheen {
+    0% { left: -70%; }
+    55%, 100% { left: 130%; }
   }
   .up-btn:active { transform: scale(.97); filter: brightness(.96); }
   .up-btn:disabled { opacity: .6; box-shadow: none; }
-  .up-tip { margin-top: 10px; font-size: 12px; color: #3f7dff; letter-spacing: .2px; }
+  .up-btn:disabled::after { display: none; }
+  .up-tip { margin-top: 11px; font-size: 12px; color: #3f7dff; letter-spacing: .3px; }
+  .up-tip::before { content: "✦ "; color: #7fb0ff; }
 </style>
 </head>
 <body>
@@ -1771,11 +1838,17 @@
       </button>
       <div class="up-card">
         <div class="up-hero">
-          <i class="up-star" style="left:14%;top:22%;width:3px;height:3px"></i>
-          <i class="up-star" style="left:26%;top:42%;width:2px;height:2px"></i>
-          <i class="up-star" style="left:72%;top:20%;width:3px;height:3px"></i>
-          <i class="up-star" style="left:84%;top:40%;width:2px;height:2px"></i>
-          <svg viewBox="0 0 320 62" preserveAspectRatio="none" aria-hidden="true">
+          <i class="up-star" style="left:12%;top:18%;width:3px;height:3px"></i>
+          <i class="up-star" style="left:22%;top:44%;width:2px;height:2px"></i>
+          <i class="up-star" style="left:34%;top:26%;width:3.5px;height:3.5px"></i>
+          <i class="up-star" style="left:65%;top:22%;width:2.5px;height:2.5px"></i>
+          <i class="up-star" style="left:76%;top:46%;width:2px;height:2px"></i>
+          <i class="up-star" style="left:87%;top:24%;width:3.5px;height:3.5px"></i>
+          <i class="up-halo"></i>
+          <svg class="cloud back" viewBox="0 0 320 62" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M0,46 C20,30 48,26 68,40 C82,22 114,20 132,38 C150,26 180,26 198,40 C220,22 252,26 270,42 C286,32 306,34 320,44 L320,62 L0,62 Z" fill="#cfe4ff" opacity=".85"/>
+          </svg>
+          <svg class="cloud front" viewBox="0 0 320 62" preserveAspectRatio="none" aria-hidden="true">
             <path d="M0,44 C18,28 44,24 62,38 C74,18 106,14 124,34 C138,20 166,18 182,36 C202,16 236,18 252,38 C270,26 298,28 320,42 L320,62 L0,62 Z" fill="#ffffff"/>
             <path d="M0,40 C22,22 52,22 70,40 C90,26 122,26 142,44 C166,28 196,26 218,42 C242,28 274,30 296,42 C306,36 314,36 320,40 L320,62 L0,62 Z" fill="#ffffff" opacity=".55"/>
           </svg>
@@ -6415,8 +6488,18 @@
 
   function showUpdateSheet(j) {
     $('upTitle').textContent = '发现新版本 ' + j.name;
-    $('upMeta').textContent = '当前 ' + appVerName + '（' + appVerCode + '）→ 新版本 ' + j.name + '（' + j.code + '）'
-      + (j.size ? ' · 约 ' + fmtSize(j.size) : '');
+    const meta = $('upMeta');
+    meta.innerHTML = '';
+    const row = document.createElement('span');
+    row.className = 'up-meta-row';
+    row.textContent = '当前 ' + appVerName + '（' + appVerCode + '）→ 新版本 ' + j.name + '（' + j.code + '）';
+    meta.appendChild(row);
+    if (j.size) {
+      const sz = document.createElement('span');
+      sz.className = 'up-meta-size';
+      sz.textContent = '安装包约 ' + fmtSize(j.size);
+      meta.appendChild(sz);
+    }
     renderUpdateNotes(j.notes);
     $('upProgWrap').style.display = 'none';
     $('upProgBar').style.width = '0%';

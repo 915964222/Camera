@@ -1,7 +1,7 @@
 {
-  "versionCode": 42,
-  "versionName": "1.9.15",
-  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.15_debug.apk?sharecode=QZM4JCRY6A",
-  "notes": "全新升级弹窗：居中圆角卡片 + 云朵火箭插画\n更新说明改为逐条项目符号，版本变化一目了然\n蓝色胶囊「立即升级」按钮，下载进度平滑展示\n优化水印地址显示与定位细节，修复已知问题",
-  "size": 4507969
+  "versionCode": 43,
+  "versionName": "1.9.16",
+  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.16_debug.apk?sharecode=QZM4JCRY6A",
+  "notes": "升级弹窗主题风格焕新：光晕星点与双层云朵插画\n更新说明改为主题卡片逐条展示，层次更清晰\n顶部渐变标题、版本信息条与流光胶囊按钮统一主题蓝\n优化安装包信息排版，下载进度条更细腻",
+  "size": 4509281
 }
