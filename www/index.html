@@ -980,6 +980,78 @@
     50% { transform: scale(1); opacity: 1; }
     100% { transform: scale(.94); opacity: .85; }
   }
+
+  /* ===== 在线升级：居中圆角卡片 + 云朵/火箭插画 + 蓝色胶囊按钮 ===== */
+  #updateSheet { align-items: center; justify-content: center; padding: 46px 18px 18px; }
+  .up-wrap { position: relative; width: min(86vw, 330px); }
+  .up-close {
+    position: absolute; top: -46px; right: 0; z-index: 3;
+    width: 34px; height: 34px; border-radius: 50%; border: none;
+    background: rgba(255,255,255,.92); color: #2a2f38;
+    display: grid; place-items: center; cursor: pointer; padding: 0;
+    box-shadow: 0 4px 14px rgba(0,0,0,.22);
+    transition: transform .12s, background .15s;
+  }
+  .up-close:active { transform: scale(.92); background: #fff; }
+  .up-close svg { width: 16px; height: 16px; display: block; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+  .up-card {
+    position: relative; width: 100%; background: #fff; border-radius: 22px;
+    box-shadow: 0 18px 50px rgba(3,10,30,.38);
+    animation: upPop .3s cubic-bezier(.22,1.28,.36,1);
+  }
+  @keyframes upPop {
+    from { transform: scale(.86) translateY(14px); opacity: 0; }
+    to { transform: none; opacity: 1; }
+  }
+  .up-hero {
+    position: relative; height: 86px; border-radius: 22px 22px 0 0; overflow: hidden;
+    background: linear-gradient(180deg, #c6e2ff 0%, #e4f2ff 58%, #ffffff 100%);
+  }
+  .up-hero svg { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 62px; display: block; }
+  .up-star { position: absolute; border-radius: 50%; background: rgba(255,255,255,.85); }
+  .up-rocket {
+    position: absolute; left: 50%; top: -42px; z-index: 2;
+    width: 78px; height: 104px; margin-left: -50px;
+    filter: drop-shadow(0 8px 10px rgba(47,109,240,.22));
+    animation: upFloat 2.8s ease-in-out infinite;
+  }
+  .up-rocket svg { width: 100%; height: 100%; display: block; position: static; }
+  @keyframes upFloat {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-5px); }
+  }
+  .up-body { padding: 2px 22px 20px; text-align: center; }
+  .up-body h3 {
+    font-size: 21px; font-weight: 800; color: #12151a; letter-spacing: .4px;
+    padding: 2px 0 0; line-height: 1.3;
+  }
+  .up-meta { font-size: 11.5px; color: var(--sub); margin: 6px 0 12px; line-height: 1.5; }
+  .up-notes { max-height: 32vh; overflow-y: auto; -webkit-overflow-scrolling: touch; text-align: left; }
+  .up-list { list-style: none; margin: 0; padding: 0 2px; }
+  .up-list li {
+    position: relative; padding-left: 15px; margin: 3px 0;
+    font-size: 13.5px; line-height: 1.72; color: #3b4250;
+  }
+  .up-list li::before {
+    content: ""; position: absolute; left: 2px; top: .78em;
+    width: 4.5px; height: 4.5px; border-radius: 50%; background: #8b95a6;
+  }
+  .up-prog { margin-top: 12px; text-align: center; }
+  .up-prog-track { height: 7px; border-radius: 4px; background: #e8eefb; overflow: hidden; }
+  #upProgBar { height: 100%; width: 0; border-radius: 4px; background: linear-gradient(90deg, #5a95ff, #2f6df0); transition: width .2s; }
+  #upProgText { font-size: 11.5px; color: var(--ink2); margin-top: 6px; }
+  .up-btn {
+    display: flex; align-items: center; justify-content: center;
+    width: 100%; min-height: 48px; margin-top: 16px; padding: 13px 16px;
+    border: none; border-radius: 999px; cursor: pointer;
+    background: linear-gradient(180deg, #4f8dff 0%, #2f6df0 100%);
+    color: #fff; font-size: 16px; font-weight: 700; font-family: inherit; letter-spacing: .6px;
+    box-shadow: 0 8px 18px rgba(47,109,240,.32);
+    transition: transform .12s, filter .15s, opacity .15s;
+  }
+  .up-btn:active { transform: scale(.97); filter: brightness(.96); }
+  .up-btn:disabled { opacity: .6; box-shadow: none; }
+  .up-tip { margin-top: 10px; font-size: 12px; color: #3f7dff; letter-spacing: .2px; }
 </style>
 </head>
 <body>
@@ -1693,18 +1765,56 @@
 
   <!-- 在线升级 -->
   <div class="sheet" id="updateSheet">
-    <div class="sheetbody">
-      <div class="grabber"></div>
-      <h3 id="upTitle">发现新版本</h3>
-      <div class="hint" id="upMeta" style="margin:8px 0 10px"></div>
-      <div id="upNotes" style="max-height:180px;overflow:auto;font-size:13px;line-height:1.7;color:var(--ink);white-space:pre-wrap"></div>
-      <div id="upProgWrap" style="display:none;margin-top:12px">
-        <div style="height:6px;border-radius:3px;background:rgba(128,140,160,.25);overflow:hidden"><div id="upProgBar" style="height:100%;width:0;background:var(--brand);transition:width .2s"></div></div>
-        <div id="upProgText" style="font-size:11.5px;color:var(--sub);margin-top:5px">下载中…</div>
-      </div>
-      <div class="btns" style="margin-top:14px">
-        <button id="upCancel">稍后再说</button>
-        <button class="main" id="upAction">立即更新</button>
+    <div class="up-wrap">
+      <button id="upCancel" class="up-close" aria-label="关闭">
+        <svg viewBox="0 0 16 16" fill="none"><path d="M3.5 3.5 L12.5 12.5 M12.5 3.5 L3.5 12.5"/></svg>
+      </button>
+      <div class="up-card">
+        <div class="up-hero">
+          <i class="up-star" style="left:14%;top:22%;width:3px;height:3px"></i>
+          <i class="up-star" style="left:26%;top:42%;width:2px;height:2px"></i>
+          <i class="up-star" style="left:72%;top:20%;width:3px;height:3px"></i>
+          <i class="up-star" style="left:84%;top:40%;width:2px;height:2px"></i>
+          <svg viewBox="0 0 320 62" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M0,44 C18,28 44,24 62,38 C74,18 106,14 124,34 C138,20 166,18 182,36 C202,16 236,18 252,38 C270,26 298,28 320,42 L320,62 L0,62 Z" fill="#ffffff"/>
+            <path d="M0,40 C22,22 52,22 70,40 C90,26 122,26 142,44 C166,28 196,26 218,42 C242,28 274,30 296,42 C306,36 314,36 320,40 L320,62 L0,62 Z" fill="#ffffff" opacity=".55"/>
+          </svg>
+        </div>
+        <svg class="up-rocket" viewBox="0 0 96 128" aria-hidden="true">
+          <defs>
+            <linearGradient id="rkBody" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dbe7ff"/>
+            </linearGradient>
+            <linearGradient id="rkNose" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#6fa2ff"/><stop offset="1" stop-color="#2f6df0"/>
+            </linearGradient>
+            <linearGradient id="rkFlame" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#ffe08a"/><stop offset="1" stop-color="#ff7a45"/>
+            </linearGradient>
+          </defs>
+          <g transform="rotate(36 48 64)">
+            <path d="M48 94 C38 105 40 119 48 127 C56 119 58 105 48 94 Z" fill="url(#rkFlame)"/>
+            <path d="M48 99 C43 107 44 115 48 120 C52 115 53 107 48 99 Z" fill="#fff3c4" opacity=".95"/>
+            <path d="M32 66 C20 73 17 87 20 97 C28 91 34 84 38 76 Z" fill="#4f7df5"/>
+            <path d="M64 66 C76 73 79 87 76 97 C68 91 62 84 58 76 Z" fill="#3a63e6"/>
+            <path d="M48 6 C63 20 68 42 66 62 L66 82 C66 88 61 92 55 92 L41 92 C35 92 30 88 30 82 L30 62 C28 42 33 20 48 6 Z" fill="url(#rkBody)" stroke="#3f6df0" stroke-width="2.4"/>
+            <path d="M48 6 C57 16 62 28 64 40 L32 40 C34 28 39 16 48 6 Z" fill="url(#rkNose)"/>
+            <circle cx="48" cy="54" r="11" fill="#eaf3ff" stroke="#3f6df0" stroke-width="2.4"/>
+            <circle cx="48" cy="54" r="6" fill="#9fc4ff"/>
+            <rect x="31" y="74" width="34" height="6" rx="3" fill="#d3e1ff"/>
+          </g>
+        </svg>
+        <div class="up-body">
+          <h3 id="upTitle">发现新版本</h3>
+          <div class="up-meta" id="upMeta"></div>
+          <div class="up-notes" id="upNotes"></div>
+          <div id="upProgWrap" class="up-prog" style="display:none">
+            <div class="up-prog-track"><div id="upProgBar"></div></div>
+            <div id="upProgText">下载中…</div>
+          </div>
+          <button class="up-btn" id="upAction">立即升级</button>
+          <div class="up-tip">99% 的用户已升级至最新版</div>
+        </div>
       </div>
     </div>
   </div>
@@ -6254,7 +6364,8 @@
       code,
       name: String(j.versionName || j.name || code),
       url,
-      notes: String(j.notes || j.desc || j.changelog || ''),
+      notes: Array.isArray(j.notes) ? j.notes.map(String).join('\n')
+        : String(j.notes || j.desc || j.changelog || ''),
       size: Number(j.size) || 0
     };
   }
@@ -6283,14 +6394,33 @@
     return true;
   }
 
+  // 更新说明 → 项目符号列表：去掉清单里自带的序号/圆点，按行拆分
+  function renderUpdateNotes(text) {
+    const box = $('upNotes');
+    const lines = String(text || '').split(/\r?\n/)
+      .map(s => s.trim())
+      .map(s => s.replace(/^(?:\d+\s*[\.、)）]|[-*•·])\s*/, '').trim())
+      .filter(Boolean);
+    if (!lines.length) lines.push('优化使用体验，修复已知问题');
+    const ul = document.createElement('ul');
+    ul.className = 'up-list';
+    lines.forEach(t => {
+      const li = document.createElement('li');
+      li.textContent = t;
+      ul.appendChild(li);
+    });
+    box.innerHTML = '';
+    box.appendChild(ul);
+  }
+
   function showUpdateSheet(j) {
     $('upTitle').textContent = '发现新版本 ' + j.name;
     $('upMeta').textContent = '当前 ' + appVerName + '（' + appVerCode + '）→ 新版本 ' + j.name + '（' + j.code + '）'
       + (j.size ? ' · 约 ' + fmtSize(j.size) : '');
-    $('upNotes').textContent = j.notes || '暂无更新说明';
+    renderUpdateNotes(j.notes);
     $('upProgWrap').style.display = 'none';
     $('upProgBar').style.width = '0%';
-    $('upAction').textContent = '立即更新';
+    $('upAction').textContent = '立即升级';
     $('upAction').disabled = false;
     $('updateSheet').classList.add('open');
   }

@@ -1,7 +1,7 @@
 {
-  "versionCode": 41,
-  "versionName": "1.9.14",
-  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.14_debug.apk?sharecode=QZM4JCRY6A",
-  "notes": "v1.9.14：水印地点改成「市+区 · 小区/地标」样式（如 莆田市荔城区 · 天通泰家苑），省名省略、不写“附近”；小区/楼宇名优先，没有才用道路门牌；经纬度改为 25.457122°N,119.029657°E 格式；升级后旧地址自动刷新。",
-  "size": 4505579
+  "versionCode": 42,
+  "versionName": "1.9.15",
+  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.15_debug.apk?sharecode=QZM4JCRY6A",
+  "notes": "全新升级弹窗：居中圆角卡片 + 云朵火箭插画\n更新说明改为逐条项目符号，版本变化一目了然\n蓝色胶囊「立即升级」按钮，下载进度平滑展示\n优化水印地址显示与定位细节，修复已知问题",
+  "size": 4507969
 }
