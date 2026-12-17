@@ -982,8 +982,12 @@
   }
 
   /* ===== 在线升级：居中圆角主题卡片 + 云朵/星点/火箭插画 + 蓝色渐变胶囊按钮 ===== */
-  #updateSheet { align-items: center; justify-content: center; padding: 54px 18px 18px; }
-  .up-wrap { position: relative; width: min(86vw, 330px); }
+  #updateSheet {
+    flex-direction: column; align-items: center; justify-content: flex-start;
+    overflow-y: auto; -webkit-overflow-scrolling: touch;
+    padding: calc(54px + env(safe-area-inset-top, 0px)) 18px calc(18px + env(safe-area-inset-bottom, 0px));
+  }
+  .up-wrap { position: relative; width: min(86vw, 330px); flex: none; margin: auto 0; }
   .up-close {
     position: absolute; top: -46px; right: 0; z-index: 3;
     width: 34px; height: 34px; border-radius: 50%; border: none;
@@ -1075,6 +1079,10 @@
   }
   .up-meta-size { font-size: 10.5px; color: #7b93bd; }
   .up-notes { max-height: 32vh; overflow-y: auto; -webkit-overflow-scrolling: touch; text-align: left; padding: 1px; }
+  .up-notes.has-more {
+    -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 20px), transparent 100%);
+    mask-image: linear-gradient(180deg, #000 calc(100% - 20px), transparent 100%);
+  }
   .up-list { list-style: none; margin: 0; padding: 0; }
   .up-list li {
     position: relative; padding: 8px 12px 8px 30px; margin: 7px 0;
@@ -1119,6 +1127,24 @@
   .up-btn:disabled::after { display: none; }
   .up-tip { margin-top: 11px; font-size: 12px; color: #3f7dff; letter-spacing: .3px; }
   .up-tip::before { content: "✦ "; color: #7fb0ff; }
+
+  /* 矮屏（小屏手机 / 分屏）：压缩插画与间距，保证卡片关键内容一屏放下 */
+  @media (max-height: 660px) {
+    #updateSheet { padding-top: calc(48px + env(safe-area-inset-top, 0px)); }
+    .up-close { top: -40px; width: 32px; height: 32px; }
+    .up-hero { height: 84px; }
+    .up-hero svg.cloud { height: 54px; }
+    .up-halo { top: -30px; width: 128px; height: 128px; margin-left: -64px; }
+    .up-rocket { top: -36px; width: 66px; height: 88px; margin-left: -42px; }
+    .up-body { padding: 2px 18px 18px; }
+    .up-body h3 { font-size: 20px; }
+    .up-meta { margin: 7px auto 10px; padding: 5px 12px; }
+    .up-notes { max-height: 28vh; }
+    .up-list li { margin: 5px 0; padding: 7px 10px 7px 28px; font-size: 13px; line-height: 1.55; }
+    .up-list li::before { left: 11px; }
+    .up-btn { min-height: 46px; margin-top: 12px; }
+    .up-tip { margin-top: 8px; }
+  }
 </style>
 </head>
 <body>
@@ -6484,6 +6510,15 @@
     });
     box.innerHTML = '';
     box.appendChild(ul);
+    if (typeof updateNotesFade === 'function') setTimeout(updateNotesFade, 0);
+  }
+
+  // 更新说明还可以继续下滚时，底部渐隐提示「下面还有内容」
+  function updateNotesFade() {
+    const el = $('upNotes');
+    if (!el) return;
+    const more = el.scrollHeight - el.scrollTop - el.clientHeight > 2;
+    el.classList.toggle('has-more', more);
   }
 
   function showUpdateSheet(j) {
@@ -6492,7 +6527,7 @@
     meta.innerHTML = '';
     const row = document.createElement('span');
     row.className = 'up-meta-row';
-    row.textContent = '当前 ' + appVerName + '（' + appVerCode + '）→ 新版本 ' + j.name + '（' + j.code + '）';
+    row.textContent = '当前 ' + appVerName + ' → 新版本 ' + j.name;
     meta.appendChild(row);
     if (j.size) {
       const sz = document.createElement('span');
@@ -6505,7 +6540,9 @@
     $('upProgBar').style.width = '0%';
     $('upAction').textContent = '立即升级';
     $('upAction').disabled = false;
+    $('upNotes').scrollTop = 0;
     $('updateSheet').classList.add('open');
+    requestAnimationFrame(updateNotesFade);
   }
 
   // 开始下载（原生桥回调走 __updateEvent）
@@ -7630,6 +7667,8 @@
     '填版本清单 JSON 的地址（https://…/version.json）。留空则不检查更新。清单格式见说明页。',
     'https://example.com/version.json');
   $('upCancel').onclick = () => { $('updateSheet').classList.remove('open'); upDownloading = false; upActionMode = ''; };
+  $('upNotes').addEventListener('scroll', updateNotesFade, { passive: true });
+  window.addEventListener('resize', updateNotesFade);
   $('upAction').onclick = () => {
     const mode = upActionMode;
     upActionMode = '';

@@ -2,7 +2,7 @@
 
 面向装维、巡检、施工等外勤场景的安卓水印相机。拍照 / 录像时自动叠加时间、地点、经纬度、天气、责任人等信息，支持内容指纹与二维码校验，照片可保存本机或上传到企业云端归档。
 
-当前版本：**v1.9.16**（versionCode 43）
+当前版本：**v1.9.17**（versionCode 44）
 
 ---
 
@@ -113,14 +113,14 @@ cd android
 
 ## 测试
 
-`.workbuddy/tests/ui-*.js` 共 23 个 Puppeteer 无头 Chrome 回归脚本，使用假摄像头、假定位与模拟原生桥，覆盖：
+`.workbuddy/tests/ui-*.js` 共 24 个 Puppeteer 无头 Chrome 回归脚本，使用假摄像头、假定位与模拟原生桥，覆盖：
 
 | 脚本 | 范围 |
 |---|---|
 | `ui-cam.js` / `ui-video.js` / `ui-video-save.js` | 拍照、录像、分片保存与相册落盘 |
 | `ui-logo.js` / `ui-styles.js` / `ui-addr-style.js` | LOGO 完整性、9 种版式、33 模板 |
 | `ui-geo.js` / `ui-locacc.js` / `ui-amap.js` / `ui-amap-web.js` / `ui-addr.js` / `ui-addr-auto.js` | 定位、坐标纠偏、地址反查与自动重试 |
-| `ui-update.js` / `ui-update-style.js` | 在线升级逻辑与弹窗样式 |
+| `ui-update.js` / `ui-update-style.js` / `ui-update-fit.js` | 在线升级逻辑、弹窗样式与多屏尺寸显示完整性 |
 | `ui-login.js` / `ui-cloud.js` / `ui-remotecfg.js` | 登录、云相册 / 上传、远程配置 |
 | `ui-album.js` / `ui-local.js` / `ui-beauty.js` / `ui-clock.js` / `ui-perf.js` / `ui-v18.js` | 相册、本地网盘、美颜、校时、性能、历史功能回归 |
 
