@@ -105,7 +105,7 @@ const WEB_HZ = {
         name, urls: window.__W.urls.slice(), bdCalls: window.__W.bdCalls
       }));
     }, WEB_HZ);
-    ok('无 key 也能自动获取完整地址', r.name === '浙江省杭州市西湖区莫干山路245-262号 · 沈塘桥(地铁站)附近', r.name);
+    ok('无 key 也能自动获取地址（市+区 · 小区/地标）', r.name === '杭州市西湖区 · 沈塘桥(地铁站)', r.name);
     ok('请求高德网页版而非官方 Key 接口', r.urls.length === 1 && /^https:\/\/www\.amap\.com\/service\/regeo\?longitude=120\.15&latitude=30\.28$/.test(r.urls[0]), r.urls.join(' | '));
     ok('经纬度顺序 longitude,latitude 且不写反', r.urls[0].indexOf('longitude=120.15') > 0 && r.urls[0].indexOf('latitude=30.28') > 0, r.urls[0]);
     ok('网页版成功不再请求备用源', r.bdCalls === 0, String(r.bdCalls));
@@ -125,7 +125,7 @@ const WEB_HZ = {
         pos: '在天安门-城楼附近, 在广场西路旁边', road_list: [{ name: '西长安街', distance: '35' }]
       }
     });
-    ok('直辖市不重复写省市', name === '北京市东城区西长安街69号 · 天安门-城楼附近', name);
+    ok('直辖市不重复写省市', name === '北京市东城区 · 天安门-城楼', name);
     await p.close();
   }
 
@@ -141,7 +141,7 @@ const WEB_HZ = {
       });
       return window.__zw.reverseGeocode(30.27, 120.15).then(name => ({ name, urls: window.__W.urls.slice() }));
     });
-    ok('有 Key 时优先官方接口', r.name.indexOf('绿城桂花城12幢') >= 0, r.name);
+    ok('有 Key 时优先官方接口', r.name === '杭州市余杭区 · 五常街道绿城桂花城12幢', r.name);
     ok('官方成功不再请求网页版', !r.urls.some(u => /www\.amap\.com/.test(u)), r.urls.join(' | '));
     await p.close();
   }
@@ -157,7 +157,7 @@ const WEB_HZ = {
     }, WEB_HZ);
     const rest = r.urls.filter(u => /restapi\.amap\.com/.test(u));
     ok('Key 无效时官方先 all 再 base', rest.length === 2 && /extensions=all/.test(rest[0]) && /extensions=base/.test(rest[1]), rest.join(' | '));
-    ok('Key 无效自动降级网页版拿到地址', r.name === '浙江省杭州市西湖区莫干山路245-262号 · 沈塘桥(地铁站)附近', r.name);
+    ok('Key 无效自动降级网页版拿到地址', r.name === '杭州市西湖区 · 沈塘桥(地铁站)', r.name);
     ok('降级网页版成功后不请求备用源', r.bdCalls === 0, String(r.bdCalls));
     await p.close();
   }
@@ -171,7 +171,7 @@ const WEB_HZ = {
       return window.__zw.reverseGeocode(30.28, 120.15).then(name => ({ name, urls: window.__W.urls.slice() }));
     }, WEB_HZ);
     ok('官方超时/失败后不重复 base', r.urls.filter(u => /restapi\.amap\.com/.test(u)).length === 1, r.urls.join(' | '));
-    ok('官方失败后由网页版补上完整地址', r.name === '浙江省杭州市西湖区莫干山路245-262号 · 沈塘桥(地铁站)附近', r.name);
+    ok('官方失败后由网页版补上地址', r.name === '杭州市西湖区 · 沈塘桥(地铁站)', r.name);
     await p.close();
   }
 
@@ -188,7 +188,7 @@ const WEB_HZ = {
         window.__W.web = w; window.__W.bdCalls = 0;
         return window.__zw.reverseGeocode(30.28, 120.15).then(name => ({ name, bdCalls: window.__W.bdCalls }));
       }, web);
-      ok('网页版' + label + '时退回备用源', r.name === '浙江省杭州市拱墅区' && r.bdCalls >= 1, JSON.stringify(r));
+      ok('网页版' + label + '时退回备用源', r.name === '杭州市拱墅区' && r.bdCalls >= 1, JSON.stringify(r));
     }
     await p.close();
   }
@@ -206,7 +206,7 @@ const WEB_HZ = {
         road_list: [{ name: '远路', distance: '180' }, { name: '近路', distance: '30' }, { name: '更远路', distance: '400' }]
       }
     });
-    ok('road_list 乱序时取最近道路', near === '浙江省杭州市西湖区近路18号', near);
+    ok('road_list 乱序时取最近道路', near === '杭州市西湖区 · 近路18号', near);
 
     const far = await p.evaluate(w => {
       window.__W.web = w;
@@ -218,7 +218,7 @@ const WEB_HZ = {
         road_list: [{ name: '太远路', distance: '260' }]
       }
     });
-    ok('最近道路超过 200 米不写路名', far === '浙江省杭州市西湖区 · 西湖文化广场附近', far);
+    ok('最近道路超过 200 米不写路名', far === '杭州市西湖区 · 西湖文化广场', far);
     await p.close();
   }
 
@@ -229,13 +229,13 @@ const WEB_HZ = {
       window.__W.web = w;
       return window.__zw.reverseGeocode(30.28, 120.15);
     }, { status: '1', data: { result: 'true', province: '河南省', city: '郑州市', district: '中原区', road_list: [], pos: '' } });
-    ok('仅有省市区时仍返回地址', plain === '河南省郑州市中原区', plain);
+    ok('仅有省市区时仍返回地址', plain === '郑州市中原区', plain);
 
     const empty = await p.evaluate(w => {
       window.__W.web = w; window.__W.bdCalls = 0;
       return window.__zw.reverseGeocode(30.28, 120.15);
     }, { status: '1', data: { result: 'true' } });
-    ok('网页版无任何字段时不编造地址（走备用源）', empty === '浙江省杭州市拱墅区', empty);
+    ok('网页版无任何字段时不编造地址（走备用源）', empty === '杭州市拱墅区', empty);
     await p.close();
   }
 
@@ -253,7 +253,7 @@ const WEB_HZ = {
         road_list: [{ name: '布伦口乡苏巴什村牧区专用道路', distance: '10' }]
       }
     });
-    ok('超长地址截断到 120 字内', name.length <= 120 && name.length > 20, name.length + ' ' + name);
+    ok('长地名仍控制在 120 字内', name.length <= 120 && name.length > 20 && name.indexOf('克孜勒苏柯尔克孜自治州阿克陶县 · ') === 0, name.length + ' ' + name);
     await p.close();
   }
 
@@ -265,7 +265,7 @@ const WEB_HZ = {
       window.__W.web = web;
       return window.__zw.reverseGeocode(30.28, 120.15);
     }, WEB_HZ);
-    ok('无原生桥时 fetch 网页版也能取到地址', r === '浙江省杭州市西湖区莫干山路245-262号 · 沈塘桥(地铁站)附近', r);
+    ok('无原生桥时 fetch 网页版也能取到地址', r === '杭州市西湖区 · 沈塘桥(地铁站)', r);
     await p.close();
   }
 

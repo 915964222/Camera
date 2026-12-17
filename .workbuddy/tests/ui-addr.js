@@ -68,8 +68,7 @@ window.__A = { amap: null, urls: [], osm: null };
     } });
     return await window.__zw.reverseGeocode(31.85, 117.25);
   });
-  ok('高德地址缺省市区前缀时补全为完整地址', /^安徽省合肥市蜀山区/.test(r) && /长江西路123号/.test(r), r);
-  ok('组件补齐小区/楼栋', /联通大厦/.test(r) && /A座/.test(r), r);
+  ok('高德地址显示为「市+区 · 小区名」', r === '合肥市蜀山区 · 联通大厦', r);
   ok('高德请求带 extensions=all 以拿到 AOI 楼宇', await p.evaluate(() => /extensions=all/.test(window.__A.urls[0] || '')), await p.evaluate(() => window.__A.urls[0]));
 
   // 2. 完整 formatted_address 保留，并追加近处 AOI 楼宇
@@ -81,7 +80,7 @@ window.__A = { amap: null, urls: [], osm: null };
     } });
     return await window.__zw.reverseGeocode(31.85, 117.25);
   });
-  ok('近处 AOI 楼宇名补进地址', r.indexOf('安徽省合肥市蜀山区长江西路123号') === 0 && r.indexOf('中国联通大厦') > 0, r);
+  ok('近处 AOI 优先作地点（市+区 · 楼宇名）', r === '合肥市蜀山区 · 中国联通大厦', r);
 
   // 3. 很远的 AOI 不乱加
   r = await p.evaluate(async () => {
@@ -92,7 +91,7 @@ window.__A = { amap: null, urls: [], osm: null };
     } });
     return await window.__zw.reverseGeocode(31.85, 117.25);
   });
-  ok('超过 80 米的 AOI 不追加', r === '安徽省合肥市蜀山区长江西路123号', r);
+  ok('超过 80 米的 AOI 不采用，退道路门牌', r === '合肥市蜀山区 · 长江西路123号', r);
 
   // 4. 超长地址不再被截到 80 字
   r = await p.evaluate(async () => {
@@ -103,7 +102,7 @@ window.__A = { amap: null, urls: [], osm: null };
     } });
     return { got: await window.__zw.reverseGeocode(31.85, 117.25), len: longAddr.length, want: longAddr };
   });
-  ok('80 字以上地址完整保留', r.got.length === r.len && r.got === r.want, r.got.length + ' / ' + r.len + ' → ' + r.got);
+  ok('只有长 formatted_address 时保留完整尾段（不截断到 80 字）', r.got.indexOf('合肥市蜀山区 · 三里庵街道长江西路123号') === 0 && r.got.indexOf('第三间）') > 0 && r.got.length <= 120 && r.got.indexOf('…') < 0, r.got.length + ' → ' + r.got);
 
   // 5. 兜底源（高德不可用）：省市区路门牌齐全、从大到小排列
   r = await p.evaluate(async () => {
@@ -112,7 +111,7 @@ window.__A = { amap: null, urls: [], osm: null };
       address: { province: '安徽省', city: '合肥市', city_district: '蜀山区', road: '长江西路', house_number: '123号' } };
     return await window.__zw.reverseGeocode(31.85, 117.25);
   });
-  ok('兜底源也给出省市区道路门牌完整地址', r === '安徽省合肥市蜀山区长江西路123号', r);
+  ok('兜底源也给出「市+区 · 道路门牌」', r === '合肥市蜀山区 · 长江西路123号', r);
 
   // 6. 只有 display_name 的源：小→大反转为省市区…完整地址
   r = await p.evaluate(async () => {
@@ -120,7 +119,7 @@ window.__A = { amap: null, urls: [], osm: null };
     window.__A.osm = { display_name: '123号, 长江西路, 蜀山区, 合肥市, 安徽省, 中国' };
     return await window.__zw.reverseGeocode(31.85, 117.25);
   });
-  ok('display_name 反转为完整地址且不含「中国」', r === '安徽省合肥市蜀山区长江西路123号', r);
+  ok('display_name 也转成「市+区 · 地点」且不含「中国」', r === '合肥市蜀山区 · 长江西路123号', r);
 
   console.log('== 水印完整显示地址 ==');
   const res = await p.evaluate(() => {

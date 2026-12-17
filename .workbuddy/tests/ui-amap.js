@@ -80,7 +80,7 @@ let b;
   {
     const p = await newPage('ok', 'test_amap_key_123');
     const name = await p.evaluate(() => window.__zw.reverseGeocode(30.27, 120.15));
-    ok('高德门牌级地址被采用', /余杭区.*文一社区.*12幢/.test(name), name);
+    ok('高德地址被采用（市+区 · 小区名）', name === '杭州市余杭区 · 绿城桂花城', name);
     const url = await p.evaluate(() => window.__amap.urls[0] || '');
     ok('location 顺序为 lon,lat', /location=120\.15,30\.27/.test(url), url);
     ok('URL 带 key', /key=test_amap_key_123/.test(url), url);
@@ -130,9 +130,9 @@ let b;
     await p.evaluate(() => window.__zw.geo(true));
     await sleep(600);
     const place = await p.evaluate(() => window.__zw.place);
-    ok('完整流程地点落地门牌地址', /余杭区.*12幢/.test(String(place)), String(place));
+    ok('完整流程地点落地水印地址', place === '杭州市余杭区 · 绿城桂花城', String(place));
     const cell = await p.evaluate(() => document.getElementById('valPlace').textContent);
-    ok('设置面板地点栏同步门牌地址', /余杭区/.test(cell), cell);
+    ok('设置面板地点栏同步水印地址', /余杭区 · 绿城桂花城/.test(cell), cell);
     await p.close();
   }
 

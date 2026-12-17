@@ -47,10 +47,21 @@ window.__T = { urls: [], calls: 0, loc: { lat: 30.2741, lon: 120.1551, acc: 12 }
       return true;
     }
   };
-  window.__rg = (addr, extra) => JSON.stringify({
-    status: '1',
-    regeocode: Object.assign({ formatted_address: addr, addressComponent: { province: '浙江省', city: '杭州市', district: '拱墅区' } }, extra || {})
-  });
+  window.__rg = function (addr, extra) {
+    var s = String(addr || '');
+    var prov = (s.match(/^(.+?(?:省|自治区|特别行政区))/) || [])[1] || '';
+    var rest = s.slice(prov.length);
+    var city = (rest.match(/^(.+?(?:市|自治州|地区|盟))/) || [])[1] || '';
+    rest = rest.slice(city.length);
+    var dist = (rest.match(/^(.+?(?:区|县|旗))/) || [])[1] || '';
+    return JSON.stringify({
+      status: '1',
+      regeocode: Object.assign({
+        formatted_address: addr,
+        addressComponent: { province: prov, city: city, district: dist }
+      }, extra || {})
+    });
+  };
   window.NativeCloud = {
     httpGet(url) {
       window.__T.urls.push(url);
@@ -95,7 +106,7 @@ window.__T = { urls: [], calls: 0, loc: { lat: 30.2741, lon: 120.1551, acc: 12 }
       place: window.__zw.place, manual: window.__zw.placeManual, auto: window.__zw.autoPlace,
       urls: window.__T.urls.slice(), val: document.getElementById('valPlace').textContent
     }));
-    ok('自动定位后地点自动填为高德地址', r.place === '浙江省杭州市拱墅区莫干山路100号', r.place);
+    ok('自动定位后地点自动填为「市+区 · 地点」', r.place === '杭州市拱墅区 · 莫干山路100号', r.place);
     ok('自动获取的地址不算手填', r.manual === false && r.auto === r.place, JSON.stringify({ manual: r.manual, auto: r.auto }));
     ok('首轮请求高德 extensions=all', r.urls.some(u => /extensions=all/.test(u)), r.urls[0]);
     ok('设置面板地点栏同步', r.val === r.place, r.val);
@@ -115,7 +126,7 @@ window.__T = { urls: [], calls: 0, loc: { lat: 30.2741, lon: 120.1551, acc: 12 }
       const name = await window.__zw.reverseGeocode(31.2, 121.4);
       return { name, urls: window.__T.urls.slice(), err: window.__zw.amapLastErr };
     });
-    ok('all 拿不到地址时补试 base 并成功', r.name === '浙江省杭州市拱墅区湖墅南路200号', r.name);
+    ok('all 拿不到地址时补试 base 并成功', r.name === '杭州市拱墅区 · 湖墅南路200号', r.name);
     ok('第二次请求为 extensions=base', r.urls.length === 2 && /extensions=base/.test(r.urls[1] || ''), r.urls.join(' | '));
     ok('成功后不残留错误标记', r.err === '', r.err);
     await p.close();
@@ -132,7 +143,7 @@ window.__T = { urls: [], calls: 0, loc: { lat: 30.2741, lon: 120.1551, acc: 12 }
       const name = await window.__zw.reverseGeocode(31.85, 117.25);
       return { name, ms: performance.now() - t0, urls: window.__T.urls.slice(), err: window.__zw.amapLastErr };
     });
-    ok('高德网络失败时改用备用源得到地址', r.name === '浙江省杭州市拱墅区', r.name);
+    ok('高德网络失败时改用备用源得到地址', r.name === '杭州市拱墅区', r.name);
     ok('网络失败不再重复请求 base（官方只请求 1 次）', r.urls.filter(u => /restapi\.amap\.com/.test(u)).length === 1, r.urls.join(' | '));
     ok('官方失败后还会试一次内置网页版', r.urls.filter(u => /www\.amap\.com\/service\/regeo/.test(u)).length === 1, r.urls.join(' | '));
     ok('备用源在 1.5 秒内返回', r.ms < 1500, Math.round(r.ms) + 'ms');
@@ -150,7 +161,7 @@ window.__T = { urls: [], calls: 0, loc: { lat: 30.2741, lon: 120.1551, acc: 12 }
       const name = await window.__zw.reverseGeocode(31.85, 117.25);
       return { name, ms: performance.now() - t0 };
     });
-    ok('慢源挂起时仍拿到备用源地址', r.name === '浙江省杭州市拱墅区', r.name);
+    ok('慢源挂起时仍拿到备用源地址', r.name === '杭州市拱墅区', r.name);
     ok('竞速等待明显缩短（<1.8s）', r.ms < 1800, Math.round(r.ms) + 'ms');
     await p.close();
   }
@@ -175,7 +186,7 @@ window.__T = { urls: [], calls: 0, loc: { lat: 30.2741, lon: 120.1551, acc: 12 }
     });
     await sleep(3400);
     const second = await p.evaluate(() => window.__zw.place);
-    ok('自动重试后地点自己恢复为完整地址', second === '浙江省宁波市鄞州区天童南路500号', second);
+    ok('自动重试后地点自己恢复为「市+区 · 地点」', second === '宁波市鄞州区 · 天童南路500号', second);
     await p.close();
   }
 
@@ -196,7 +207,7 @@ window.__T = { urls: [], calls: 0, loc: { lat: 30.2741, lon: 120.1551, acc: 12 }
       document.getElementById('fieldOk').click();
       return { v, place: window.__zw.place, manual: window.__zw.placeManual };
     });
-    ok('地点栏回显自动地址', opened.v === '浙江省杭州市西湖区文三路1号' && opened.place === opened.v, JSON.stringify(opened));
+    ok('地点栏回显自动地址', opened.v === '杭州市西湖区 · 文三路1号' && opened.place === opened.v, JSON.stringify(opened));
     ok('打开地点栏直接确定不会把地址锁成手填', opened.manual === false);
 
     await p.evaluate(() => {
@@ -206,7 +217,7 @@ window.__T = { urls: [], calls: 0, loc: { lat: 30.2741, lon: 120.1551, acc: 12 }
     await p.evaluate(() => window.__zw.geo(false, true));
     await sleep(350);
     const moved = await p.evaluate(() => window.__zw.place);
-    ok('没改地点文字则换地方后仍自动更新地址', moved === '浙江省杭州市滨江区江南大道2号', moved);
+    ok('没改地点文字则换地方后仍自动更新地址', moved === '杭州市滨江区 · 江南大道2号', moved);
 
     const manualSet = await p.evaluate(() => {
       document.getElementById('rowPlace').click();
@@ -248,7 +259,7 @@ window.__T = { urls: [], calls: 0, loc: { lat: 30.2741, lon: 120.1551, acc: 12 }
       return new Promise(res => setTimeout(() => res({ place: window.__zw.place, calls: window.__T.calls }), 350));
     });
     ok('定位失败状态下回前台会重新定位', r.calls > before.calls, before.calls + ' → ' + r.calls);
-    ok('回前台后地址自动补齐', r.place === '江苏省南京市鼓楼区中山北路9号', r.place);
+    ok('回前台后地址自动补齐', r.place === '南京市鼓楼区 · 中山北路9号', r.place);
     ok('页面提供 __zwResume 钩子', await p.evaluate(() => typeof window.__zwResume === 'function'));
     await p.close();
   }

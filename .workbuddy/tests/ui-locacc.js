@@ -118,7 +118,7 @@ window.__L = { mode: 'native', urls: [], web: '', rest: '', watchCb: null, clear
     }));
     ok('落地坐标是 GCJ-02（杭州 30.277681 / 120.154709）', /30\.277681°N/.test(r.coord) && /120\.154709°E/.test(r.coord), r.coord);
     ok('网页版反查用的是同一 GCJ-02 坐标', r.urls.some(u => /longitude=120\.15470\d*&latitude=30\.27768\d*/.test(u)), r.urls.join(' | '));
-    ok('反查地址与纠正后坐标匹配', r.place === '浙江省杭州市西湖区莫干山路245-262号 · 沈塘桥(地铁站)附近', r.place);
+    ok('反查地址与纠正后坐标匹配', r.place === '杭州市西湖区 · 沈塘桥(地铁站)', r.place);
     ok('底部显示定位精度', /定位.*±10/.test(r.geoText), r.geoText);
     await p.close();
   }
@@ -134,7 +134,7 @@ window.__L = { mode: 'native', urls: [], web: '', rest: '', watchCb: null, clear
       return { coord: window.__zw.coord, urls: window.__L.urls.slice(), place: window.__zw.place };
     });
     ok('有 Key 时官方请求坐标也是 GCJ-02（lon,lat 顺序）', r.urls.some(u => /restapi\.amap\.com/.test(u) && /location=120\.15470\d*,30\.27768\d*/.test(u)), r.urls.join(' | '));
-    ok('有 Key 时地址来自官方接口', r.place === '浙江省杭州市西湖区莫干山路100号', r.place);
+    ok('有 Key 时地址来自官方接口', r.place === '杭州市西湖区 · 莫干山路100号', r.place);
     await p.close();
   }
 
@@ -223,7 +223,7 @@ window.__L = { mode: 'native', urls: [], web: '', rest: '', watchCb: null, clear
       return { coord: window.__zw.coord, place: window.__zw.place, urls: window.__L.urls.slice() };
     });
     ok('改 Key 后重查地址用的是已有 GCJ 坐标（不二次纠偏）', r.urls.some(u => /restapi\.amap\.com/.test(u) && /location=120\.15470\d*,30\.27768\d*/.test(u)), r.urls.join(' | '));
-    ok('改 Key 后门牌地址更新', r.place === '浙江省杭州市西湖区莫干山路100号', r.place);
+    ok('改 Key 后门牌地址更新', r.place === '杭州市西湖区 · 莫干山路100号', r.place);
     ok('改 Key 不会改动显示坐标', /30\.277681°N/.test(r.coord) && /120\.154709°E/.test(r.coord), r.coord);
     await p.close();
   }

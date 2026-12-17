@@ -5473,9 +5473,9 @@
     const acc = geoAcc ? fmtAcc(geoAcc).replace(' ', '') : '';
     return acc ? '定位' + acc : '定位成功';
   }
-  // 经纬度带方向，南纬西经不再冒充 N/E
+  // 经纬度带方向，南纬西经不再冒充 N/E；格式与同类水印相机一致：25.457122°N,119.029657°E
   function fmtCoord(lat, lon) {
-    return Math.abs(lat).toFixed(6) + '°' + (lat >= 0 ? 'N' : 'S') + ', ' +
+    return Math.abs(lat).toFixed(6) + '°' + (lat >= 0 ? 'N' : 'S') + ',' +
       Math.abs(lon).toFixed(6) + '°' + (lon >= 0 ? 'E' : 'W');
   }
   // 从坐标字符串解析出 lat/lon
@@ -5756,6 +5756,25 @@
     if (weather) toast('定位成功 · ' + (place.length > 12 ? place.slice(0, 12) + '…' : place), 2200);
   }
 
+  // 旧版本存的长地址（带省名或被加上「附近」）升级后刷新成新格式「市+区 · 小区/地标」
+  function legacyPlaceOld(s) {
+    s = String(s || '');
+    return /^[^省市区县]{2,}(省|自治区|特别行政区)/.test(s) || /附近$/.test(s);
+  }
+  function refreshLegacyPlace() {
+    if (placeManual || !legacyPlaceOld(place)) return;
+    const snap = placeCoord || coord;
+    const p = parseLL(snap);
+    if (!p) return;
+    reverseGeocode(p.lat, p.lon).then(name => {
+      // 期间若已按新定位更新过地点，就不用旧坐标的结果覆盖
+      if (!name || placeManual || (placeCoord || coord) !== snap) return;
+      place = name; autoPlace = name;
+      if (!placeCoord) placeCoord = coord || fmtCoord(p.lat, p.lon);
+      saveConfig(); refreshSheetValues(); invalidateWatermark();
+    }).catch(() => { });
+  }
+
   // 地址反查：优先高德（国内门牌级数据全），失败/未配 key 再退备用源
   // 高德 Web 服务 API：https://restapi.amap.com/v3/geocode/regeo?key=..&location=lon,lat
   // location 顺序是「经度,纬度」，和高德文档一致，别写反。
@@ -5810,7 +5829,26 @@
     } catch (e) { amapLastErr = 'parse'; return ''; }
   }
 
-  // 高德地址组件 → 完整地址：省市区街道门牌一路到齐，再用楼栋/小区/AOI 补到「进得了门」
+  // 水印地点显示格式：「市+区 · 小区/楼宇/地标」，和常见水印相机一致
+  // 省名省略（直辖市省=市自动去重）；小区名取不到才退道路门牌
+  function placeHead(prov, city, dist) {
+    const p = String(prov || '').trim(), c = String(city || '').trim(), d = String(dist || '').trim();
+    let head = (c && c !== p) ? c : (p || c);
+    if (d && head.indexOf(d) < 0) head += d;
+    return head;
+  }
+  function joinPlace(head, spot) {
+    head = toSimp(String(head || '').trim());
+    spot = toSimp(String(spot || '').trim())
+      .replace(/^(在|靠近)/, '')
+      .replace(/(附近|旁边)$/, '');
+    if (spot && head && head.indexOf(spot) >= 0) spot = '';
+    if (!head && !spot) return '';
+    return (head + (spot ? ' · ' + spot : '')).slice(0, 120);
+  }
+
+  // 高德地址组件 → 水印地点：「市+区 · 小区/楼宇/AOI」
+  // 小区/楼宇名优先（80 米内 AOI 或 neighborhood/building），其次道路门牌、乡镇街道
   function pickAmapPlace(rg) {
     const ac = rg.addressComponent || {};
     const str = v => (typeof v === 'string' ? v : (v && v.name) || '');
@@ -5818,38 +5856,34 @@
     const town = str(ac.township), nb = str(ac.neighborhood), bd = str(ac.building);
     const sn = ac.streetNumber || {};
     const streetNo = [sn.street, sn.number].filter(Boolean).join('').trim();
-    // 组件按「省市区乡镇街道门牌小区楼栋」拼成一条标准完整地址（去掉被包含的重复项）
-    const union = [];
-    const add = v => {
-      v = String(v || '').trim();
-      if (!v) return;
-      if (union.some(x => x.indexOf(v) >= 0)) return;
-      union.push(v);
-    };
-    add(prov); add(city); add(dist); add(town); add(streetNo); add(nb); add(bd);
-    const full = union.join('');
-    // 高德 formatted_address 优先；若它只是组件版的一段（缺省市区前缀或缺楼栋），用更完整的组件版
-    const fa = String(rg.formatted_address || '').replace(/^中国/, '').trim();
-    let out = fa;
-    if (full && (!out || full.indexOf(fa) >= 0)) out = full;
-    if (!out) return '';
-    // 扩展字段：附近 AOI（小区/园区/写字楼）或楼栋，补充进地址尾部
-    let extra = '';
-    const aois = Array.isArray(rg.aois) ? rg.aois : [];
-    if (aois.length) {
-      const a0 = aois[0] || {};
-      const d0 = parseFloat(a0.distance);
-      const nm = String(a0.name || '').trim();
-      if (nm && nm.length <= 24 && (isNaN(d0) || d0 <= 80)) extra = nm;
+    const head = placeHead(prov, city, dist);
+
+    let spot = '';
+    // 1) 最近 AOI（小区/园区/写字楼），80 米内且名字别太长
+    const aois = Array.isArray(rg.aois) ? rg.aois.slice() : [];
+    const adist = a => { const v = parseFloat(a && a.distance); return isFinite(v) && v >= 0 ? v : 1e9; };
+    aois.sort((a, b) => adist(a) - adist(b));
+    for (let i = 0; i < aois.length; i++) {
+      const nm = String((aois[i] && aois[i].name) || '').trim();
+      if (nm && nm.length <= 24 && adist(aois[i]) <= 80) { spot = nm; break; }
     }
-    if (!extra) {
-      const tail = [];
-      if (nb && out.indexOf(nb) < 0) tail.push(nb);
-      if (bd && out.indexOf(bd) < 0) tail.push(bd);
-      extra = tail.join('');
+    // 2) 小区 / 楼栋
+    if (!spot && nb) spot = nb;
+    if (!spot && bd) spot = bd;
+    // 3) 道路门牌
+    if (!spot && streetNo) spot = streetNo;
+    // 4) 乡镇/街道
+    if (!spot && town) spot = town;
+    // 5) 只有 formatted_address：去掉省市区前缀，尾巴当地点
+    if (!spot) {
+      let fa = String(rg.formatted_address || '').replace(/^中国/, '').trim();
+      for (const x of [prov, city, dist, head]) {
+        if (x && fa.indexOf(x) === 0) fa = fa.slice(x.length);
+      }
+      if (fa && fa !== head) spot = fa;
     }
-    if (extra && out.indexOf(extra) < 0) out += ' · ' + extra;
-    return toSimp(out.slice(0, 120));
+    if (!head && !spot) return '';
+    return joinPlace(head, spot);
   }
 
   // 高德网页版逆地理（无需 Key）：www.amap.com/service/regeo?longitude=经度&latitude=纬度
@@ -5892,48 +5926,33 @@
     } catch (e) { return ''; }
   }
 
-  // 高德网页版结果 → 完整地址：省市区 + 最近道路门牌 + 附近地标（控制在 120 字内）
-  // 距离阈值 200 米：更远的路不属于这个点，宁可不写也不张冠李戴
+  // 高德网页版结果 → 水印地点：「市+区 · 小区/地标」，没有地标就退 200 米内最近道路门牌
   function pickAmapWebPlace(d) {
     if (!d) return '';
     const clean = v => toSimp(String(v == null ? '' : v).trim());
-    const prov = clean(d.province), city = clean(d.city), dist = clean(d.district);
-    const parts = [];
-    const push = v => {
-      v = String(v || '').trim();
-      if (!v) return;
-      if (parts.some(x => x.indexOf(v) >= 0)) return;
-      parts.push(v);
-    };
-    push(prov);
-    if (city && city !== prov) push(city);   // 直辖市 province/city 同名，不重复写
-    push(dist);
-    let out = parts.join('');
-
-    // 最近道路：road_list 按 distance 升序，取 200 米内第一条，拼上 hn（门牌号/门牌段）
-    // 注意 0 米是合法最近距离，不能用 || 兜底成无穷大
-    const rdist = r => {
-      const v = parseFloat(r && r.distance);
-      return isFinite(v) && v >= 0 ? v : 1e9;
-    };
-    const roads = Array.isArray(d.road_list) ? d.road_list.slice() : [];
-    roads.sort((a, b) => rdist(a) - rdist(b));
-    const r0 = roads[0] || null;
-    const d0 = r0 ? rdist(r0) : NaN;
-    const rName = r0 ? clean(r0.name) : '';
-    if (rName && (isNaN(d0) || d0 <= 200) && out.indexOf(rName) < 0) {
-      const hn = String(d.hn || '').trim();
-      out += rName + (hn && hn.length <= 12 ? hn : '');
-    }
-
-    // 位置描述：取第一个「在…附近/旁边」或「靠近…」作为地标
-    let mark = '';
+    const head = placeHead(clean(d.province), clean(d.city), clean(d.district));
+    let spot = '';
+    // 1) pos 里最近的「在X附近/旁边」「靠近X」通常是小区/楼宇/地标
     const pos = String(d.pos || '');
     const m = pos.match(/在([^,，;；]{1,20}?)(?:附近|旁边)/) || pos.match(/靠近([^,，;；]{1,20}?)(?:路口|附近|旁边)?/);
-    if (m && m[1]) mark = clean(m[1]);
-    if (mark && out.indexOf(mark) < 0) out += (out ? ' · ' : '') + mark + '附近';
-
-    return out ? clean(out).slice(0, 120) : '';
+    if (m && m[1]) spot = clean(m[1]);
+    // 2) 没有地标就取 200 米内最近道路 + 门牌（0 米是合法最近距离，不能用 || 兜底）
+    if (!spot) {
+      const rdist = r => {
+        const v = parseFloat(r && r.distance);
+        return isFinite(v) && v >= 0 ? v : 1e9;
+      };
+      const roads = Array.isArray(d.road_list) ? d.road_list.slice() : [];
+      roads.sort((a, b) => rdist(a) - rdist(b));
+      const r0 = roads[0] || null;
+      const rName = r0 ? clean(r0.name) : '';
+      if (rName && rdist(r0) <= 200) {
+        const hn = String(d.hn || '').trim();
+        spot = rName + (hn && hn.length <= 12 ? hn : '');
+      }
+    }
+    if (!head && !spot) return '';
+    return joinPlace(head, spot);
   }
 
   async function reverseGeocode(lat, lon) {
@@ -5990,31 +6009,30 @@
   function pickPlaceName(j) {
     if (!j) return '';
     const a = j.address || {};
-    const parts = [];
-    const push = v => {
-      v = String(v || '').trim();
-      if (!v) return;
-      if (parts.some(p => p.indexOf(v) >= 0 || v.indexOf(p) >= 0)) return;
-      parts.push(v);
-    };
-    // 按中文地址习惯从大到小补齐：省 → 市 → 区县 → 街镇/片区 → 道路门牌 → 小区/楼栋/单位
-    push(a.state || a.province || j.principalSubdivision || j.principalSubdivisionName);
-    push(a.city || a.town || a.village || a.municipality || j.city);
-    push(a.city_district || a.district || a.county || a.state_district || a.suburb || a.ward || j.locality);
-    const street = a.road || a.street || a.thoroughfare || a.pedestrian || a.footway || a.path;
-    push(street || a.house_number ? [street, a.house_number].filter(Boolean).join('').trim() : '');
-    push(a.neighbourhood || a.residential || a.quarter);
-    push(a.building || a.amenity || a.office || a.shop || a.industrial || a.industrial);
-    let name = parts.join('');
-    if (!name) {
-      // 没有结构化字段（如某些只给 display_name 的源）：从「小 → 大」反转为「省市区…」顺序
-      const dn = j.display_name || j.addressName || '';
-      if (dn) {
-        name = String(dn).split(',').map(s => s.trim()).filter(s => s && !/^中国$/.test(s)).reverse().join('');
+    const clean = v => toSimp(String(v == null ? '' : v).trim());
+    // 省 → 市 → 区县，取「市+区」作前半段
+    const prov = clean(a.state || a.province || j.principalSubdivision || j.principalSubdivisionName || '');
+    const city = clean(a.city || a.town || a.municipality || j.city || '');
+    const dist = clean(a.city_district || a.district || a.county || a.state_district || j.locality || j.localityName || '');
+    const head = placeHead(prov, city, dist);
+    // 地点：道路门牌 → 小区/片区 → 楼宇/单位
+    let spot = '';
+    const street = clean(a.road || a.street || a.thoroughfare || a.pedestrian || a.footway || a.path || '');
+    if (street) spot = street + clean(a.house_number || '');
+    if (!spot) spot = clean(a.neighbourhood || a.residential || a.quarter || '');
+    if (!spot) spot = clean(a.building || a.amenity || a.office || a.shop || a.industrial || '');
+    if (!spot) spot = clean(a.village || a.suburb || a.ward || '');
+    if (head || spot) return joinPlace(head, spot);
+    // 没有结构化字段（如只给 display_name 的源）：按「省,市,区,详细」反转取市+区 · 地点
+    const dn = j.display_name || j.addressName || '';
+    if (dn) {
+      const parts = String(dn).split(',').map(s => s.trim()).filter(s => s && !/^中国$/.test(s)).reverse();
+      if (parts.length >= 4 && /(市|自治州|地区|盟)$/.test(parts[1])) {
+        return joinPlace(placeHead(parts[0], parts[1], parts[2]), parts.slice(3).join(''));
       }
+      return toSimp(parts.join('').slice(0, 120));
     }
-    if (!name) name = j.city || j.locality || j.localityName || j.principalSubdivision || j.principalSubdivisionName || '';
-    return toSimp(String(name).slice(0, 120));
+    return '';
   }
 
   // 部分反查源返回繁体地名，水印上统一成简体
@@ -7392,7 +7410,7 @@
   $('rowGeo').onclick = () => { closeSheet(); geo(true); };
   // 高德 Key：填后自动重新定位一次，让门牌级地址立刻生效
   $('rowAmap').onclick = () => openField('amap', '详细地址服务（高德 Key）', amapKey,
-    '不填也能自动获取地址：内置高德网页版反查，给出省市区 + 最近道路门牌 + 附近地标。填了到 console.amap.com 免费申请的「Web服务」Key 后更精确（小区/楼栋级）。',
+    '不填也能自动获取地址：内置高德网页版反查，地点按「市+区 · 小区/地标」显示。填了到 console.amap.com 免费申请的「Web服务」Key 后更精确（小区/楼栋级）。',
     '粘贴高德 Web 服务 Key（可不填）');
   $('rowCheckUpdate').onclick = () => { checkUpdate(true); };
   $('rowUpdateUrl').onclick = () => openField('updateUrl', '在线升级地址', updateUrl,
@@ -8345,6 +8363,8 @@
     // 每次启动都重新取点：避免沿用上次现场的坐标，导致地点张冠李戴
     geo();
   }, 500);
+  // 升级后把旧配置里带省名/「附近」的长地址顺手刷成新格式（期间已拿到新定位则不覆盖）
+  setTimeout(() => { refreshLegacyPlace(); }, 900);
   // 校时：取网络时间与系统时钟比对
   setTimeout(() => { checkClockSkew(); }, 900);
   // 启动静默检查更新（APK 内用原生桥拉取，不打断用户操作），失败完全静默；
@@ -8410,7 +8430,7 @@
     shotBaseName,
     drawMark, addExif, parseCoord, geo, currentTime, saveConfig, refreshSheetValues,
     invalidateWatermark, paintWatermark,
-    computeFingerprint, drawFingerprintQR, shot, checkClockSkew, fetchNetMs, restoreSystemClock, reverseGeocode, amapReverse, wgs2gcj,
+    computeFingerprint, drawFingerprintQR, shot, checkClockSkew, fetchNetMs, restoreSystemClock, reverseGeocode, amapReverse, wgs2gcj, fmtCoord,
     checkUpdate, parseManifest, startDownload, readAppVersion,
     setMode, openVideo, startRecord, stopRecord, pickMime
   };
