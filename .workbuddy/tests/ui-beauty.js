@@ -220,10 +220,10 @@ const FAKE = () => {
       saved: cfg.beauty || null
     };
   });
-  ok('重度预设写入五维参数', preset3.preset === 3 && preset3.b.smooth === 78 && preset3.b.eye === 55 && preset3.b.slim === 40, JSON.stringify(preset3.b));
-  ok('预设切换同步回滑块', preset3.bv === '78', preset3.bv);
+  ok('精致预设写入九维参数', preset3.preset === 3 && preset3.b.smooth === 68 && preset3.b.eye === 42 && preset3.b.slim === 36 && preset3.b.spot === 62 && preset3.b.small === 24 && preset3.b.nose === 22 && preset3.b.bright === 50, JSON.stringify(preset3.b));
+  ok('预设切换同步回滑块', preset3.bv === '68', preset3.bv);
   ok('重度预设预览调色 + 柔焦生效', /brightness/.test(preset3.filter) && /blur\(/.test(preset3.filter), preset3.filter);
-  ok('美颜参数写入配置持久化', !!preset3.saved && preset3.saved.smooth === 78 && preset3.saved.slim === 40, JSON.stringify(preset3.saved));
+  ok('美颜参数写入配置持久化', !!preset3.saved && preset3.saved.smooth === 68 && preset3.saved.slim === 36, JSON.stringify(preset3.saved));
 
   // 6. 重置
   await p.click('#beautyReset');

@@ -806,19 +806,28 @@ public class MainActivity extends BridgeActivity {
                 rgb = scaled.copy(Bitmap.Config.RGB_565, false);
                 if (rgb == null) return "{\"ok\":false}";
                 scaled.recycle();
-                FaceDetector fd = new FaceDetector(rgb.getWidth(), rgb.getHeight(), 1);
-                FaceDetector.Face[] faces = new FaceDetector.Face[1];
+                // 多张人脸时挑最大的一张（瞳距最大＝离镜头最近的主体），避免抓到背景小脸
+                FaceDetector fd = new FaceDetector(rgb.getWidth(), rgb.getHeight(), 5);
+                FaceDetector.Face[] faces = new FaceDetector.Face[5];
                 int n = fd.findFaces(rgb, faces);
-                if (n <= 0 || faces[0] == null) return "{\"ok\":false}";
+                FaceDetector.Face best = null;
+                if (n > 0) {
+                    for (int i = 0; i < n; i++) {
+                        FaceDetector.Face f = faces[i];
+                        if (f == null) continue;
+                        if (best == null || f.eyesDistance() > best.eyesDistance()) best = f;
+                    }
+                }
+                if (best == null) return "{\"ok\":false}";
                 PointF mid = new PointF();
-                faces[0].getMidPoint(mid);
-                float eyes = faces[0].eyesDistance();
-                float conf = faces[0].confidence();
+                best.getMidPoint(mid);
+                float eyes = best.eyesDistance();
+                float conf = best.confidence();
                 if (eyes <= 1f || mid.x <= 0f || mid.y <= 0f) return "{\"ok\":false}";
                 return "{\"ok\":true,\"cx\":" + (mid.x / rgb.getWidth())
                         + ",\"cy\":" + (mid.y / rgb.getHeight())
                         + ",\"eyeDist\":" + (eyes / rgb.getWidth())
-                        + ",\"conf\":" + conf + "}";
+                        + ",\"conf\":" + conf + ",\"count\":" + Math.max(1, n) + "}";
             } catch (Throwable t) {
                 return "{\"ok\":false}";
             } finally {

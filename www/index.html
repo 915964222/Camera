@@ -199,7 +199,35 @@
   .prow .pk { width: 34px; flex: none; font-size: 12px; color: rgba(255,255,255,.66); }
   .prow input[type=range] { flex: 1; accent-color: #ffd34d; height: 22px; }
   .prow .pv { width: 30px; flex: none; text-align: right; font-size: 11.5px; color: rgba(255,255,255,.78); font-variant-numeric: tabular-nums; }
+  .progt { padding: 7px 0 1px; font-size: 11px; letter-spacing: .5px; color: rgba(255,255,255,.42); }
+  .ebpro .progt { color: var(--sub); }
   .prohint { padding-top: 4px; font-size: 10.5px; color: rgba(255,255,255,.38); line-height: 1.45; }
+  /* 功能面板标题右侧：按住对比原图 + 完成 */
+  .fsheet-actions { display: flex; align-items: center; gap: 14px; }
+  .fcompare {
+    font-size: 12px; color: rgba(255,255,255,.76); padding: 5px 11px; border-radius: 14px;
+    border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.06);
+    cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+    touch-action: none; transition: background .14s, color .14s, border-color .14s;
+  }
+  .fcompare.on { background: #ffd34d; border-color: #ffd34d; color: #191c22; font-weight: 600; }
+  /* 照片编辑面板里的美颜区块（浅色） */
+  .ebrow { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+  .ebrow .seg { flex: 1; margin: 0; }
+  .ebrow .probtn { border-color: var(--line); background: #fff; color: var(--ink2); }
+  .ebrow .probtn.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .ebpro {
+    display: none; margin: 8px 0 2px; padding: 10px 12px 9px;
+    border-radius: 12px; background: #f5f7fb; border: 1px solid var(--line);
+  }
+  .ebpro.open { display: block; }
+  .ebpro .prohead { color: var(--sub); padding: 0 0 4px; }
+  .ebpro .prohead .prorst { color: var(--accent); }
+  .ebpro .prow { padding: 4px 0; }
+  .ebpro .prow .pk { color: var(--ink2); }
+  .ebpro .prow input[type=range] { accent-color: var(--accent); }
+  .ebpro .prow .pv { color: var(--ink2); }
+  .ebpro .prohint { color: var(--sub); }
 
   /* 底部末行：模式切换居中 + 定位状态靠右（纯文字，不做成按钮） */
   .bottomrow { position: relative; margin-top: 14px; display: flex; justify-content: center; }
@@ -1265,26 +1293,36 @@
       <div class="grabber"></div>
       <div class="fsheet-head">
         <span class="ftitle">拍摄效果</span>
-        <span class="fclose" id="funcClose">完成</span>
+        <span class="fsheet-actions">
+          <span class="fcompare" id="btnCompare">按住对比</span>
+          <span class="fclose" id="funcClose">完成</span>
+        </span>
       </div>
       <div class="frow">
         <div class="frow-k">美颜</div>
         <div class="seg" id="beautySeg">
           <button data-b="0">关闭</button>
-          <button data-b="1">轻度</button>
-          <button data-b="2">中度</button>
-          <button data-b="3">重度</button>
+          <button data-b="1">自然</button>
+          <button data-b="2">清透</button>
+          <button data-b="3">精致</button>
         </div>
         <button class="probtn" id="btnBeautyPro">精调</button>
       </div>
       <div class="propanel" id="beautyPro">
         <div class="prohead"><span>美颜精调</span><span class="prorst" id="beautyReset">重置</span></div>
+        <div class="progt">肤质</div>
         <div class="prow"><span class="pk">磨皮</span><input type="range" id="bvSmooth" min="0" max="100" value="0"><span class="pv" id="bvSmoothVal">0</span></div>
         <div class="prow"><span class="pk">美白</span><input type="range" id="bvWhite" min="0" max="100" value="0"><span class="pv" id="bvWhiteVal">0</span></div>
         <div class="prow"><span class="pk">红润</span><input type="range" id="bvRosy" min="0" max="100" value="0"><span class="pv" id="bvRosyVal">0</span></div>
-        <div class="prow"><span class="pk">大眼</span><input type="range" id="bvEye" min="0" max="100" value="0"><span class="pv" id="bvEyeVal">0</span></div>
+        <div class="prow"><span class="pk">祛斑</span><input type="range" id="bvSpot" min="0" max="100" value="0"><span class="pv" id="bvSpotVal">0</span></div>
+        <div class="progt">脸型</div>
         <div class="prow"><span class="pk">瘦脸</span><input type="range" id="bvSlim" min="0" max="100" value="0"><span class="pv" id="bvSlimVal">0</span></div>
-        <div class="prohint">磨皮 / 美白 / 红润：取景与视频实时生效；大眼 / 瘦脸：基于人脸定位在拍照成片生效，自动保留五官边缘。</div>
+        <div class="prow"><span class="pk">小脸</span><input type="range" id="bvSmall" min="0" max="100" value="0"><span class="pv" id="bvSmallVal">0</span></div>
+        <div class="progt">五官</div>
+        <div class="prow"><span class="pk">大眼</span><input type="range" id="bvEye" min="0" max="100" value="0"><span class="pv" id="bvEyeVal">0</span></div>
+        <div class="prow"><span class="pk">瘦鼻</span><input type="range" id="bvNose" min="0" max="100" value="0"><span class="pv" id="bvNoseVal">0</span></div>
+        <div class="prow"><span class="pk">亮眼</span><input type="range" id="bvBright" min="0" max="100" value="0"><span class="pv" id="bvBrightVal">0</span></div>
+        <div class="prohint">取景与录像实时生效：磨皮 / 美白 / 红润；拍照成片与照片编辑全部生效：祛斑、瘦脸、小脸、大眼、瘦鼻、亮眼，保留五官边缘。</div>
       </div>
       <div class="frow filterrow-wrap">
         <div class="frow-k">滤镜</div>
@@ -2115,6 +2153,32 @@
       <h3>照片编辑</h3>
       <div class="stitle">滤镜</div>
       <div class="editfilterrow" id="editFilterRow"></div>
+      <div class="stitle">美颜</div>
+      <div class="ebrow">
+        <div class="seg" id="editBeautySeg">
+          <button data-b="0" class="sel">关闭</button>
+          <button data-b="1">自然</button>
+          <button data-b="2">清透</button>
+          <button data-b="3">精致</button>
+        </div>
+        <button class="probtn" id="editBeautyPro">精调</button>
+      </div>
+      <div class="ebpro" id="editBeautyPanel">
+        <div class="prohead"><span>美颜精调</span><span class="prorst" id="editBeautyReset">重置</span></div>
+        <div class="progt">肤质</div>
+        <div class="prow"><span class="pk">磨皮</span><input type="range" id="ebSmooth" min="0" max="100" value="0"><span class="pv" id="ebSmoothVal">0</span></div>
+        <div class="prow"><span class="pk">美白</span><input type="range" id="ebWhite" min="0" max="100" value="0"><span class="pv" id="ebWhiteVal">0</span></div>
+        <div class="prow"><span class="pk">红润</span><input type="range" id="ebRosy" min="0" max="100" value="0"><span class="pv" id="ebRosyVal">0</span></div>
+        <div class="prow"><span class="pk">祛斑</span><input type="range" id="ebSpot" min="0" max="100" value="0"><span class="pv" id="ebSpotVal">0</span></div>
+        <div class="progt">脸型</div>
+        <div class="prow"><span class="pk">瘦脸</span><input type="range" id="ebSlim" min="0" max="100" value="0"><span class="pv" id="ebSlimVal">0</span></div>
+        <div class="prow"><span class="pk">小脸</span><input type="range" id="ebSmall" min="0" max="100" value="0"><span class="pv" id="ebSmallVal">0</span></div>
+        <div class="progt">五官</div>
+        <div class="prow"><span class="pk">大眼</span><input type="range" id="ebEye" min="0" max="100" value="0"><span class="pv" id="ebEyeVal">0</span></div>
+        <div class="prow"><span class="pk">瘦鼻</span><input type="range" id="ebNose" min="0" max="100" value="0"><span class="pv" id="ebNoseVal">0</span></div>
+        <div class="prow"><span class="pk">亮眼</span><input type="range" id="ebBright" min="0" max="100" value="0"><span class="pv" id="ebBrightVal">0</span></div>
+        <div class="prohint">与镜头美颜共用同一套参数：照片预览实时生效，生成水印照片时按人脸定位做脸型 / 五官形变、祛斑与亮眼，保留五官边缘。</div>
+      </div>
       <div class="group">
         <div class="row group-title"><span class="k">调节</span></div>
         <div class="editrow"><span class="k">亮度</span><input type="range" id="edBright" min="-100" max="100" value="0"><span class="val" id="valBright">0</span></div>
@@ -5010,18 +5074,19 @@
   }
 
   // ===== 专业美颜 / 滤镜 / 闪光灯 =====
-  // 滑块 0~100：磨皮 / 美白 / 红润 / 大眼 / 瘦脸，预设一键切换。
-  // 成片：原生人脸定位 → 大眼瘦脸局部形变 → 多尺度肤色磨皮 + 美白红润（保留五官边缘）。
-  // 取景/视频：调色实时叠加，磨皮用肤色蒙版；大眼瘦脸在成片生效。
-  const BEAUTY_KEYS = ['smooth', 'white', 'rosy', 'eye', 'slim'];
+  // 参考美图秀秀人像美容的三段式：肤质（磨皮/美白/红润/祛斑）/ 脸型（瘦脸/小脸）/ 五官（大眼/瘦鼻/亮眼）
+  // 成片：原生人脸定位 → 局部形变 → 肤色保边磨皮 + 美白红润 + 祛斑 + 亮眼（保留五官边缘）。
+  // 取景/视频：磨皮/美白/红润实时生效；形变、祛斑、亮眼在成片与导入照片预览中生效。
+  const BEAUTY_KEYS = ['smooth', 'white', 'rosy', 'spot', 'slim', 'small', 'eye', 'nose', 'bright'];
   const BEAUTY_PRESETS = [
-    { name: '关闭', smooth: 0, white: 0, rosy: 0, eye: 0, slim: 0 },
-    { name: '轻度', smooth: 30, white: 25, rosy: 20, eye: 15, slim: 10 },
-    { name: '中度', smooth: 55, white: 45, rosy: 35, eye: 35, slim: 25 },
-    { name: '重度', smooth: 78, white: 62, rosy: 48, eye: 55, slim: 40 }
+    { name: '关闭', smooth: 0, white: 0, rosy: 0, spot: 0, slim: 0, small: 0, eye: 0, nose: 0, bright: 0 },
+    { name: '自然', smooth: 32, white: 26, rosy: 20, spot: 30, slim: 14, small: 10, eye: 12, nose: 8, bright: 20 },
+    { name: '清透', smooth: 48, white: 38, rosy: 28, spot: 46, slim: 24, small: 16, eye: 24, nose: 14, bright: 34 },
+    { name: '精致', smooth: 68, white: 52, rosy: 38, spot: 62, slim: 36, small: 24, eye: 42, nose: 22, bright: 50 }
   ];
-  let beauty = { smooth: 0, white: 0, rosy: 0, eye: 0, slim: 0 };
+  let beauty = { smooth: 0, white: 0, rosy: 0, spot: 0, slim: 0, small: 0, eye: 0, nose: 0, bright: 0 };
   let beautyPreset = 0;           // 0~3 预设；-1 = 自定义
+  let compareOn = false;   // 按住「对比」临时关闭美颜/滤镜，松开恢复
   let liveFilter = 'none';        // 实时滤镜（取景器里即时生效）
   let flashMode = 'auto';         // auto / on / off
 
@@ -5030,6 +5095,12 @@
   }
   function beautyToneOn() {
     return beauty.smooth > 0 || beauty.white > 0 || beauty.rosy > 0;
+  }
+  function beautySkinOn() {
+    return beauty.smooth > 0 || beauty.white > 0 || beauty.rosy > 0 || beauty.spot > 0 || beauty.bright > 0;
+  }
+  function beautyWarpOn() {
+    return beauty.slim > 0 || beauty.small > 0 || beauty.eye > 0 || beauty.nose > 0;
   }
   function matchBeautyPreset() {
     for (let i = 1; i < BEAUTY_PRESETS.length; i++) {
@@ -5040,11 +5111,13 @@
   function syncBeautyUI() {
     BEAUTY_KEYS.forEach(k => {
       const id = k.charAt(0).toUpperCase() + k.slice(1);
-      const el = $('bv' + id), v = $('bv' + id + 'Val');
-      if (el) el.value = beauty[k];
-      if (v) v.textContent = beauty[k];
+      ['bv', 'eb'].forEach(pre => {
+        const el = $(pre + id), v = $(pre + id + 'Val');
+        if (el) el.value = beauty[k];
+        if (v) v.textContent = beauty[k];
+      });
     });
-    document.querySelectorAll('#beautySeg button').forEach(x => {
+    document.querySelectorAll('#beautySeg button, #editBeautySeg button').forEach(x => {
       x.classList.toggle('sel', Number(x.dataset.b) === beautyPreset);
     });
   }
@@ -5111,14 +5184,39 @@
     return null;
   }
 
-  // 大眼 / 瘦脸：以两眼连线中点和瞳距定位，只对眼周、双颊做局部反向映射（双线性采样）
-  function warpFace(cv, w, h, geo, eyeAmt, slimAmt) {
-    if (!geo || (!eyeAmt && !slimAmt)) return cv;
+  // 成片级美颜总入口：人脸定位 → 大眼/瘦脸形变 → 肤色保边磨皮 + 美白红润
+  // opts.fast：预览缓存用，只做磨皮/美白/红润时不调原生人脸检测（省一次编码+检测）
+  function applyBeautyToCanvas(cv, w, h, opts) {
+    if (!beautyActive()) return cv;
+    const warpOn = beautyWarpOn();
+    const geo = (warpOn || beauty.bright > 0 || !(opts && opts.fast)) ? detectFaceSync(cv) : null;
+    if (geo && warpOn) {
+      const wp = warpFace(cv, w, h, geo, beauty.eye, beauty.slim, { small: beauty.small, nose: beauty.nose });
+      if (wp !== cv) {
+        const c = cv.getContext('2d');
+        c.save();
+        c.globalCompositeOperation = 'copy';
+        c.drawImage(wp, 0, 0);
+        c.restore();
+      }
+    }
+    beautifyCanvas(cv, w, h, geo);
+    return cv;
+  }
+
+  // 脸型 / 五官形变：大眼、瘦脸、小脸、瘦鼻，以两眼连线中点和瞳距定位，只做局部反向映射（双线性采样）
+  function warpFace(cv, w, h, geo, eyeAmt, slimAmt, opt) {
+    opt = opt || {};
+    const smallAmt = Math.max(0, Number(opt.small) || 0);
+    const noseAmt = Math.max(0, Number(opt.nose) || 0);
+    if (!geo || (!eyeAmt && !slimAmt && !smallAmt && !noseAmt)) return cv;
     const ed = geo.eyeDist * w;
     const cx = geo.cx * w, cy = geo.cy * h;
     if (ed < w * .035) return cv;    // 脸太小不处理，避免拉花
     const eK = eyeAmt / 100 * .26;   // 大眼最大局部放大 ~26%
     const sK = slimAmt / 100 * .20;  // 瘦脸最大内收 0.2*瞳距
+    const fK = smallAmt / 100 * .12; // 小脸整体内收 ~12%
+    const nK = noseAmt / 100 * .34;  // 瘦鼻横向内收 ~34%
     const x0 = Math.max(0, Math.floor(cx - 2.15 * ed)), x1 = Math.min(w, Math.ceil(cx + 2.15 * ed));
     const y0 = Math.max(0, Math.floor(cy - 1.25 * ed)), y1 = Math.min(h, Math.ceil(cy + 2.35 * ed));
     const bw = x1 - x0, bh = y1 - y0;
@@ -5132,6 +5230,10 @@
     const dd = dst.data;
     const eLx = cx - .5 * ed, eRx = cx + .5 * ed, eR = .68 * ed, eR2 = eR * eR;
     const cLx = cx - .98 * ed, cRx = cx + .98 * ed, chy = cy + 1.08 * ed, cR = 1.12 * ed, cR2 = cR * cR;
+    // 小脸：以脸中心为圆心做椭圆反向映射，脸内像素向外取样 → 整张脸等比收小
+    const fcy = cy + .5 * ed, frx = 1.6 * ed, fry = 1.85 * ed;
+    // 瘦鼻：鼻梁到鼻翼的纵向区间，横向按距离中线收拢
+    const ny = cy + .72 * ed, nry = .68 * ed, nrx = .5 * ed;
     const maxX = x1 - 1.001, maxY = y1 - 1.001;
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
@@ -5142,11 +5244,30 @@
           dx = sx - eRx; dy = sy - cy; r2 = dx * dx + dy * dy;
           if (r2 < eR2) { const t = 1 - r2 / eR2, m = 1 + eK * t * t; sx = eRx + dx / m; sy = cy + dy / m; }
         }
+        if (fK > 0) {
+          const dx = sx - cx, dy = sy - fcy;
+          const d = (dx * dx) / (frx * frx) + (dy * dy) / (fry * fry);
+          if (d < 1) {
+            const t = 1 - d, m = 1 + fK * t * t;
+            sx = cx + dx / m; sy = fcy + dy / m;
+          }
+        }
         if (sK > 0) {
           let dx = sx - cLx, dy = sy - chy, r2 = dx * dx + dy * dy;
           if (r2 < cR2) { const t = 1 - r2 / cR2; sx -= sK * ed * t * t; }
           dx = sx - cRx; dy = sy - chy; r2 = dx * dx + dy * dy;
           if (r2 < cR2) { const t = 1 - r2 / cR2; sx += sK * ed * t * t; }
+        }
+        if (nK > 0) {
+          const dx = sx - cx;
+          if (dx > -nrx && dx < nrx) {
+            const vy = 1 - ((sy - ny) * (sy - ny)) / (nry * nry);
+            if (vy > 0) {
+              const vx = 1 - (dx * dx) / (nrx * nrx);
+              const m = 1 + nK * vy * vx;
+              sx = cx + dx * m;
+            }
+          }
         }
         const di = ((y - y0) * bw + (x - x0)) * 4;
         if (sx === x && sy === y) {
@@ -5171,11 +5292,12 @@
     return out;
   }
 
-  // 成片级美颜：多尺度肤色保边磨皮（A 去纹理 / B 匀肤色压斑点）+ 美白红润
-  // geo 有人脸定位时加权面部、弱化非面部皮肤
+  // 成片级美颜：多尺度肤色保边磨皮（A 去纹理 / B 匀肤色）+ 祛斑祛痘 + 美白红润 + 亮眼
+  // geo 有人脸定位时加权面部、弱化非面部皮肤，并定位双眼做亮眼
   function beautifyCanvas(cv, w, h, geo) {
     const smooth = beauty.smooth / 100, white = beauty.white / 100, rosy = beauty.rosy / 100;
-    if (smooth <= 0 && white <= 0 && rosy <= 0) return cv;
+    const spot = beauty.spot / 100, bright = beauty.bright / 100;
+    if (smooth <= 0 && white <= 0 && rosy <= 0 && spot <= 0 && bright <= 0) return cv;
     const work = 1024;                        // 磨皮是低频操作，1024 工作分辨率足够且快
     const k = Math.min(1, work / Math.max(w, h));
     const pw = Math.max(2, Math.round(w * k)), ph = Math.max(2, Math.round(h * k));
@@ -5190,9 +5312,11 @@
       bg.filter = 'none';
       return bg.getImageData(0, 0, pw, ph).data;
     };
-    const radA = Math.max(.8, (.7 + smooth * 4.6) * pw / 960);
+    const radA = Math.max(.8, (.7 + (smooth > 0 ? smooth * 4.6 : 1.8)) * pw / 960);
     const ad = smooth > 0 ? mkBlur(radA) : null;
     const bd = smooth > 0 ? mkBlur(radA * 2.2) : null;
+    // 祛斑用更宽的肤色参考层：把痘印/斑点区域替换为周围正常肤色
+    const sd = spot > 0 ? mkBlur(Math.max(2.5, 9 * pw / 960)) : null;
     const orig = sc.getImageData(0, 0, pw, ph);
     const od = orig.data;
     const lift = white * .20, rosyAmt = rosy * .085;
@@ -5200,44 +5324,82 @@
     const ed = geoOn ? geo.eyeDist * pw : 0;
     const fcx = geoOn ? geo.cx * pw : 0, fcy = geoOn ? geo.cy * ph + ed * .55 : 0;
     const frx = 1.55 * ed, fry = 2.05 * ed;
+    const eyeLx = geoOn ? geo.cx * pw - .5 * ed : 0, eyeRx = geoOn ? geo.cx * pw + .5 * ed : 0;
+    const eyeY = geoOn ? geo.cy * ph : 0, eyeR = Math.max(3, .34 * ed), eyeR2 = eyeR * eyeR;
     for (let y = 0; y < ph; y++) {
       for (let x = 0; x < pw; x++) {
         const i = (y * pw + x) * 4;
         const r = od[i], g = od[i + 1], b = od[i + 2];
-        const wgt = skinWeightOf(r, g, b);
-        if (wgt <= .01) { od[i + 3] = 0; continue; }
-        let fw = 1;
-        if (geoOn) {
-          const dx = (x - fcx) / frx, dy = (y - fcy) / fry;
-          const d = Math.sqrt(dx * dx + dy * dy);
-          if (d > 1) fw = d >= 1.7 ? .22 : 1 - (d - 1) / .7 * .78;
-        }
-        const sw = wgt * fw;
-        let ar = r, ag = g, ab = b, keep = 0;
-        if (smooth > 0) {
-          // 与模糊层的亮度差：小差异=皮肤纹理/毛孔（磨掉），大差异=五官/发丝边缘（保留）
+        let wgt = skinWeightOf(r, g, b);
+        let fw = 1, sw = 0;
+        if (wgt > 0.01) {
+          if (geoOn) {
+            const dx = (x - fcx) / frx, dy = (y - fcy) / fry;
+            const d = Math.sqrt(dx * dx + dy * dy);
+            if (d > 1) fw = d >= 1.7 ? .22 : 1 - (d - 1) / .7 * .78;
+          }
+          sw = wgt * fw;
+        } else { wgt = 0; }
+        // 边缘保留量（磨皮）
+        let keep = 0, spotK = 0;
+        if (sw > 0 && ad && smooth > 0) {
           const L = r * .299 + g * .587 + b * .114;
-          ar = ad[i]; ag = ad[i + 1]; ab = ad[i + 2];
-          const edge = Math.abs(L - (ar * .299 + ag * .587 + ab * .114));
+          const La = ad[i] * .299 + ad[i + 1] * .587 + ad[i + 2] * .114;
+          // 与模糊层的亮度差：小差异=皮肤纹理/毛孔（磨掉），大差异=五官/发丝边缘（保留）
+          const edge = Math.abs(L - La);
           keep = edge <= 7 ? 0 : Math.min(1, (edge - 7) / 24);
         }
-        const strength = smooth > 0 ? smooth : (white > 0 || rosy > 0 ? .92 : 0);
-        // 有磨皮时边缘自动保留；只美白/红润时不糊五官（保留原图细节，仅减弱边缘着色）
-        const a = sw * strength * (smooth > 0 ? (1 - keep) : Math.max(.35, 1 - keep * .65));
-        if (a <= .008) { od[i + 3] = 0; continue; }
-        let pr = r, pg = g, pb = b;
-        if (smooth > 0) {
-          // 频率分离：低频取 A/B 混合（匀肤色、压斑点），高频只回加 22% 保留皮肤质感
-          const lr = ar * .55 + bd[i] * .45, lg = ag * .55 + bd[i + 1] * .45, lb = ab * .55 + bd[i + 2] * .45;
-          pr = lr + (r - ar) * .22;
-          pg = lg + (g - ag) * .22;
-          pb = lb + (b - ab) * .22;
+        if (sw > 0 && sd && spot > 0) {
+          // 比周围肤色明显更暗的小块＝痘印/斑点，越暗去除力度越大
+          const L = r * .299 + g * .587 + b * .114;
+          const Ls = sd[i] * .299 + sd[i + 1] * .587 + sd[i + 2] * .114;
+          const dark = Ls - L;
+          if (dark > 6) spotK = Math.min(1, (dark - 6) / 22) * spot;
         }
-        const t = lift * sw, rr = rosyAmt * sw;
-        // 美白红润：向亮部抬升，R 多抬 + 红润补红，G/B 略压，白里透红不发灰
-        pr = pr + (255 - pr) * (t * 1.08) + 255 * rr * .90;
-        pg = pg + (255 - pg) * (t * .80) - 255 * rr * .34;
-        pb = pb + (255 - pb) * (t * .56) - 255 * rr * .14;
+        const keepEff = keep * (1 - spotK * .6);
+        let a = 0;
+        if (smooth > 0) a = sw * smooth * (1 - keepEff);
+        // 只美白/红润时不糊五官（保留原图细节，仅减弱边缘着色）
+        if (white > 0 || rosy > 0) a = Math.max(a, sw * .92 * Math.max(.35, 1 - keep * .65));
+        if (spotK > 0) a = Math.max(a, sw * spotK * .90);
+        // 亮眼：以人眼位置为中心提亮眼神光/眼白（不受肤色蒙版限制）
+        let eyeK = 0;
+        if (bright > 0 && geoOn) {
+          const dxl = x - eyeLx, dxr = x - eyeRx, dy = y - eyeY;
+          const d2 = Math.min(dxl * dxl + dy * dy, dxr * dxr + dy * dy);
+          if (d2 < eyeR2) { const t = 1 - d2 / eyeR2; eyeK = t * t * bright; }
+        }
+        if (a <= .008 && eyeK <= .01) { od[i + 3] = 0; continue; }
+        let pr = r, pg = g, pb = b;
+        if (a > .008) {
+          if (ad) {
+            // 频率分离：低频取 A/B 混合（匀肤色、压斑点），高频只回加 22% 保留皮肤质感
+            const ar = ad[i], ag = ad[i + 1], ab = ad[i + 2];
+            const lr = ar * .55 + bd[i] * .45, lg = ag * .55 + bd[i + 1] * .45, lb = ab * .55 + bd[i + 2] * .45;
+            pr = lr + (r - ar) * .22;
+            pg = lg + (g - ag) * .22;
+            pb = lb + (b - ab) * .22;
+          }
+          if (sd && spotK > .01) {
+            // 祛斑：用周围正常肤色（宽模糊层）覆盖痘印/斑点
+            const sk = Math.min(1, spotK * .88);
+            pr = pr + (sd[i] - pr) * sk;
+            pg = pg + (sd[i + 1] - pg) * sk;
+            pb = pb + (sd[i + 2] - pb) * sk;
+          }
+          const t = lift * sw, rr = rosyAmt * sw;
+          // 美白红润：向亮部抬升，R 多抬 + 红润补红，G/B 略压，白里透红不发灰
+          pr = pr + (255 - pr) * (t * 1.08) + 255 * rr * .90;
+          pg = pg + (255 - pg) * (t * .80) - 255 * rr * .34;
+          pb = pb + (255 - pb) * (t * .56) - 255 * rr * .14;
+        }
+        if (eyeK > .01) {
+          const liftE = eyeK * .55;
+          pr = pr + (255 - pr) * liftE;
+          pg = pg + (255 - pg) * liftE;
+          pb = pb + (255 - pb) * liftE * 1.06;
+          a = Math.max(a, Math.min(1, eyeK * .9));
+        }
         od[i] = pr; od[i + 1] = pg; od[i + 2] = pb;
         od[i + 3] = Math.round(a * 255);
       }
@@ -5397,14 +5559,45 @@
     if (mir) c.restore();
   }
 
+  // 静态照片（相册导入）在美颜开启时的完整效果缓存：同一张图 + 同一组参数只算一次，
+  // 预览循环每帧直接贴结果，拖滑杆时限频重算，避免每帧跑人脸定位与逐像素磨皮。
+  let editFullSrc = null, editFullKey = '', editFullCv = null, editFullAt = 0;
+  function editFullKeyOf(src, dw, dh) {
+    const e = editState;
+    return [e.filter, e.bright, e.contrast, e.satur, e.rotate, e.flip ? 1 : 0,
+      beauty.smooth, beauty.white, beauty.rosy, beauty.eye, beauty.slim,
+      zoomDraw(), mirrorActive(src) ? 1 : 0, dw, dh].join('|');
+  }
+
   // 把源图按编辑参数绘制到目标画布（居中裁切 + 旋转翻转）
   function drawEdited(src, dst, sw, sh, dw, dh, forPreview) {
+    // 相册静态照片 + 美颜：预览也走真实管线（人脸形变 + 肤色磨皮），结果缓存
+    const staticPhoto = forPreview && src !== video && !(src.videoWidth > 0);
+    if (staticPhoto && beautyActive() && !compareOn) {
+      const key = editFullKeyOf(src, dw, dh);
+      const now = Date.now();
+      if (editFullSrc !== src || editFullKey !== key) {
+        if (editFullSrc !== src || !editFullCv || now - editFullAt >= 80) {
+          const c2 = document.createElement('canvas'); c2.width = dw; c2.height = dh;
+          drawEdited(src, c2, sw, sh, dw, dh, false);
+          applyBeautyToCanvas(c2, dw, dh, { fast: true });
+          editFullSrc = src; editFullKey = key; editFullCv = c2; editFullAt = now;
+        }
+      }
+      if (editFullCv) {
+        const pc = dst.getContext('2d');
+        pc.save(); pc.clearRect(0, 0, dw, dh);
+        pc.drawImage(editFullCv, 0, 0, dw, dh);
+        pc.restore();
+        return;
+      }
+    }
     const oc = dst.getContext('2d');
     oc.save();
     oc.clearRect(0, 0, dw, dh);
-    // 照片编辑的调节 + 实时滤镜/美颜叠加
-    const live = liveViewCss();
-    const edit = editFilterCss();
+    // 照片编辑的调节 + 实时滤镜/美颜叠加；按住「对比」时临时关掉全部效果看原图
+    const live = compareOn ? 'none' : liveViewCss();
+    const edit = compareOn ? 'none' : editFilterCss();
     oc.filter = live === 'none' ? edit : (edit === 'none' ? live : edit + ' ' + live);
     const rot = editState.rotate || 0;
     oc.translate(dw / 2, dh / 2);
@@ -5418,7 +5611,7 @@
     const z = zoomDraw();
     const w = rw * s * z, h = rh * s * z;
     // 只有预览态才叠柔焦近似美颜；成片走大眼瘦脸 + 肤色磨皮管线，不能重复叠
-    const pblur = forPreview ? beautyPreviewBlur() : 0;
+    const pblur = (forPreview && !compareOn) ? beautyPreviewBlur() : 0;
     if (pblur > 0) {
       const blurPx = (pblur * Math.max(.6, dw / 420)).toFixed(1);
       const mix = 1 - beauty.smooth / 100 * .45;
@@ -5449,11 +5642,19 @@
   // canvas 变成只叠水印的透明层。取景时除水印秒变外几乎零绘制 —— 这是丝滑的关键。
   // 只有「照片模式 + 实时流 + 无照片编辑」才直通；编辑态仍需 canvas 合成画面，走老路径。
   let directMode = false, directStyleKey = '';
+  function setCompare(on) {
+    on = !!on;
+    if (compareOn === on) return;
+    compareOn = on;
+    const btn = $('btnCompare');
+    if (btn) btn.classList.toggle('on', on);
+    directStyleKey = '';
+  }
   function updateDirectStyle(mir, z) {
     // 镜像用 scaleX(-1)，数码变焦用 scale(z)；原生变焦由硬件完成，CSS 不再叠
     const tf = (mir ? 'scaleX(-1)' : '') + (z > 1 ? (mir ? ' ' : '') + 'scale(' + z + ')' : '');
-    const css = liveViewCss();
-    const pblur = beautyPreviewBlur();
+    const css = compareOn ? 'none' : liveViewCss();
+    const pblur = compareOn ? 0 : beautyPreviewBlur();
     // 取景美颜：调色 + 柔焦（GPU 合成够顺滑）；成片再上真正的肤色保边磨皮与大眼瘦脸
     const fx = pblur > 0 ? (css === 'none' ? '' : css + ' ') + 'blur(' + pblur.toFixed(1) + 'px)' : css;
     const key = tf + '|' + fx;
@@ -6889,8 +7090,11 @@
       recCtx.restore();
     };
     // 视频美颜：每帧用低分辨率肤色蒙版，只磨皮肤并保留五官边缘（避免整帧糊掉）
+    // 磨皮（模糊层蒙版）与美白/红润（肤色提亮层）分开合成：只开美白/红润时也生效
     const tmpCv = document.createElement('canvas'); tmpCv.width = rw; tmpCv.height = rh;
     const tmpCtx = tmpCv.getContext('2d');
+    const tintCv = document.createElement('canvas'); tintCv.width = rw; tintCv.height = rh;
+    const tintCtx = tintCv.getContext('2d');
     const maskW = 192, maskH = Math.max(2, Math.round(maskW * rh / rw / 2) * 2);
     const maskCv = document.createElement('canvas'); maskCv.width = maskW; maskCv.height = maskH;
     const maskCtx = maskCv.getContext('2d', { willReadFrequently: true });
@@ -6902,14 +7106,14 @@
       const sm = beauty.smooth / 100;
       const wk = beauty.white / 100, rk = beauty.rosy / 100;
       paint(base, 1);
+      // 1) 磨皮：模糊层只保留低分辨率肤色蒙版区域（五官/发丝边缘自动保留）
       if (sm > 0) {
         const blurPx = Math.max(.6, beautyPreviewBlur() * rw / 420);
-        // 1) 模糊层：只对当前帧做低通
         tmpCtx.clearRect(0, 0, rw, rh);
+        tmpCtx.globalCompositeOperation = 'source-over';
         tmpCtx.filter = 'blur(' + blurPx.toFixed(1) + 'px)';
         tmpCtx.drawImage(recCanvas, 0, 0);
         tmpCtx.filter = 'none';
-        // 2) 低分辨率肤色/边缘蒙版
         maskCtx.drawImage(recCanvas, 0, 0, maskW, maskH);
         const mi = maskCtx.getImageData(0, 0, maskW, maskH);
         const md = mi.data;
@@ -6923,7 +7127,7 @@
               const gx = x > 0 && x < maskW - 1 ? Math.abs(lumBuf[p + 1] - lumBuf[p - 1]) : 0;
               const gy = y > 0 && y < maskH - 1 ? Math.abs(lumBuf[p + maskW] - lumBuf[p - maskW]) : 0;
               const edge = gx > gy ? gx : gy;
-              const keep = edge <= 8 ? 0 : Math.min(1, (edge - 8) / 22);   // 五官/发丝边缘保留
+              const keep = edge <= 8 ? 0 : Math.min(1, (edge - 8) / 22);
               a = sm * wgt * (1 - keep);
             }
             md[i] = md[i + 1] = md[i + 2] = 255;
@@ -6931,18 +7135,34 @@
           }
         }
         maskCtx.putImageData(mi, 0, 0);
-        // 3) 模糊层只保留蒙版区域，再叠到成片帧上
         tmpCtx.globalCompositeOperation = 'destination-in';
         tmpCtx.drawImage(maskCv, 0, 0, rw, rh);
-        tmpCtx.globalCompositeOperation = 'source-atop';
-        // 皮肤区加暖白提亮/红润（白里透红，不盖住非皮肤区域）
-        const tintA = Math.min(.28, wk * .22 + rk * .12);
-        if (tintA > .004) {
-          tmpCtx.fillStyle = 'rgba(255,226,210,' + tintA.toFixed(3) + ')';
-          tmpCtx.fillRect(0, 0, rw, rh);
-        }
         tmpCtx.globalCompositeOperation = 'source-over';
         recCtx.drawImage(tmpCv, 0, 0);
+      }
+      // 2) 美白 / 红润：按肤色蒙版叠一层暖白通透色，单独开也生效，不盖住非皮肤区域
+      const tintA = Math.min(.28, wk * .22 + rk * .12);
+      if (tintA > .004) {
+        maskCtx.drawImage(recCanvas, 0, 0, maskW, maskH);
+        const mi = maskCtx.getImageData(0, 0, maskW, maskH);
+        const md = mi.data;
+        for (let i = 0; i < md.length; i += 4) {
+          const wgt = skinWeightOf(md[i], md[i + 1], md[i + 2]);
+          md[i] = md[i + 1] = md[i + 2] = 255;
+          md[i + 3] = Math.round(wgt * 255);
+        }
+        maskCtx.putImageData(mi, 0, 0);
+        tintCtx.clearRect(0, 0, rw, rh);
+        tintCtx.globalCompositeOperation = 'source-over';
+        // 美白偏暖白、红润偏粉：按红润占比调色
+        const tg = Math.round(240 - rk * 14), tb = Math.round(228 - rk * 18);
+        tintCtx.fillStyle = 'rgba(255,' + tg + ',' + tb + ',' + tintA.toFixed(3) + ')';
+        tintCtx.fillRect(0, 0, rw, rh);
+        tintCtx.globalCompositeOperation = 'destination-in';
+        tintCtx.drawImage(maskCv, 0, 0, rw, rh);
+        tintCtx.globalCompositeOperation = 'source-over';
+        recCtx.drawImage(tintCv, 0, 0);
+        window.__vidBeautyTint = (window.__vidBeautyTint || 0) + 1;
       }
       drawMark(recCtx, rw, rh, currentTime());
       recRAF = requestAnimationFrame(drawLive);
@@ -7099,11 +7319,8 @@
     }
     // 专业美颜管线：人脸定位 → 大眼/瘦脸局部形变 → 肤色保边磨皮 + 美白红润（在水印和指纹之前）
     let baseCv = off;
-    let geo = null;
     if (beautyActive()) {
-      geo = detectFaceSync(off);
-      if (geo && (beauty.eye > 0 || beauty.slim > 0)) baseCv = warpFace(off, ow, oh, geo, beauty.eye, beauty.slim);
-      beautifyCanvas(baseCv, ow, oh, geo);
+      baseCv = applyBeautyToCanvas(off, ow, oh);
     }
     const d = shotAt;
     // 防伪指纹：先基于「未加水印的画面 + 水印文本」算 SHA-256，
@@ -7886,7 +8103,7 @@
     const next = zs[(cur + 1) % zs.length];
     next.click();
   };
-  $('funcClose').onclick = () => $('funcSheet').classList.remove('open');
+  $('funcClose').onclick = () => closeFuncSheet();
 
   // ===== 返回键：逐层关面板，最后一步才问要不要退出 =====
   // 原生 MainActivity.onBackPressed 会调这里，返回 '1' 表示已处理，别退；返回 '0' 才交给系统
@@ -7895,6 +8112,7 @@
     if (!list.length) return false;
     const top = list[list.length - 1];      // DOM 靠后的就是视觉上更靠上的一层
     if (top.id === 'scanSheet') { closeScan(); return true; }
+    if (top.id === 'funcSheet') { closeFuncSheet(); return true; }
     top.classList.remove('open');
     return true;
   }
@@ -7931,37 +8149,63 @@
     showExitTip();
     return '1';
   };
-  $('funcSheet').onclick = e => { if (e.target === $('funcSheet')) $('funcSheet').classList.remove('open'); };
-  // 美颜预设 + 精调面板
-  document.querySelectorAll('#beautySeg button').forEach(b => {
+  function closeFuncSheet() { setCompare(false); $('funcSheet').classList.remove('open'); }
+  $('funcSheet').onclick = e => { if (e.target === $('funcSheet')) closeFuncSheet(); };
+  // 美颜预设 + 精调面板（镜头功能面板与照片编辑面板共用同一套参数，双向同步）
+  document.querySelectorAll('#beautySeg button, #editBeautySeg button').forEach(b => {
     b.onclick = () => {
       const idx = Number(b.dataset.b) || 0;
       setBeautyPreset(idx);
       saveConfig();
-      toast(idx ? '美颜：' + BEAUTY_PRESETS[idx].name + '（磨皮·美白·大眼·瘦脸）' : '美颜已关闭');
+      toast(idx ? '美颜：' + BEAUTY_PRESETS[idx].name + '（肤质·脸型·五官）' : '美颜已关闭');
     };
   });
   $('btnBeautyPro').onclick = () => {
     const open = $('beautyPro').classList.toggle('open');
     $('btnBeautyPro').classList.toggle('on', open);
   };
-  $('beautyReset').onclick = () => {
+  const toggleEditBeautyPro = () => {
+    const open = $('editBeautyPanel').classList.toggle('open');
+    $('editBeautyPro').classList.toggle('on', open);
+  };
+  $('editBeautyPro').onclick = toggleEditBeautyPro;
+  const resetBeautyAll = () => {
     setBeautyPreset(0);
     saveConfig();
     toast('美颜已重置');
   };
-  BEAUTY_KEYS.forEach(k => {
-    const id = k.charAt(0).toUpperCase() + k.slice(1);
-    const el = $('bv' + id);
-    if (!el) return;
-    el.oninput = () => {
-      const o = {}; o[k] = Number(el.value);
-      setBeauty(o);
-      const v = $('bv' + id + 'Val');
-      if (v) v.textContent = el.value;
-    };
-    el.onchange = () => { saveConfig(); };
-  });
+  $('beautyReset').onclick = resetBeautyAll;
+  $('editBeautyReset').onclick = resetBeautyAll;
+  const bindBeautySliders = (pre) => {
+    BEAUTY_KEYS.forEach(k => {
+      const id = k.charAt(0).toUpperCase() + k.slice(1);
+      const el = $(pre + id);
+      if (!el) return;
+      el.oninput = () => {
+        const o = {}; o[k] = Number(el.value);
+        setBeauty(o);
+        const v = $(pre + id + 'Val');
+        if (v) v.textContent = el.value;
+      };
+      el.onchange = () => { saveConfig(); };
+    });
+  };
+  bindBeautySliders('bv');
+  bindBeautySliders('eb');
+  // 按住对比原图：按下关掉美颜/滤镜看原始画面，松开恢复
+  (() => {
+    const btn = $('btnCompare');
+    if (!btn) return;
+    const down = e => { e.preventDefault(); setCompare(true); };
+    const up = e => { e.preventDefault(); setCompare(false); };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('pointerleave', up);
+    btn.addEventListener('touchstart', down, { passive: false });
+    btn.addEventListener('touchend', up, { passive: false });
+    btn.addEventListener('touchcancel', up, { passive: false });
+  })();
   // 变焦分段
   document.querySelectorAll('#zoomSeg button').forEach(b => {
     b.onclick = () => {
@@ -8712,6 +8956,8 @@
     document.body.classList.remove('import-preview');
     $('editSheet').classList.remove('open');
     impExitAfterShot = false;
+    editFullSrc = null; editFullCv = null; editFullKey = '';   // 释放上一张照片的美颜缓存
+    setCompare(false);
     if (!backToCam) return;
     source = null;
     try { const c = canvas.getContext('2d'); if (c) c.clearRect(0, 0, canvas.width, canvas.height); } catch (e) { }
@@ -8841,7 +9087,11 @@
     get beautyPreset() { return beautyPreset; },
     get beautyInfo() { return BEAUTY_PRESETS[beautyPreset] || { name: '自定义' }; },
     get beautyLevel() { return beautyPreset; }, set beautyLevel(v) { setBeautyPreset(v); },
-    setBeauty, setBeautyPreset, detectFaceSync, warpFace,
+    setBeauty, setBeautyPreset, detectFaceSync, warpFace, openEditSheet, resetEditState,
+    applyBeautyToCanvas: (cv, w, h, opts) => applyBeautyToCanvas(cv, w, h, opts),
+    get compareOn() { return compareOn; }, setCompare,
+    get editState() { return Object.assign({}, editState); },
+    get vidBeautyTint() { return window.__vidBeautyTint || 0; },
     get beautyFrames() { return window.__beautyFrames || 0; },
     get beautyWarps() { return window.__beautyWarps || 0; },
     beautifyCanvas: (cv, w, h, geo) => beautifyCanvas(cv, w, h, geo),
