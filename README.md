@@ -2,7 +2,7 @@
 
 面向装维、巡检、施工等外勤场景的安卓水印相机。拍照 / 录像时自动叠加时间、地点、经纬度、天气、责任人等信息，支持内容指纹与二维码校验，照片可保存本机或上传到企业云端归档。
 
-当前版本：**v1.9.19**（versionCode 46）
+当前版本：**v1.9.20**（versionCode 47）
 
 ---
 
@@ -41,7 +41,7 @@
 
 ### 工具与其他
 - 校时：检测设备时钟偏差并支持校正
-- 在线升级：启动自动检查更新，弹窗展示更新说明，应用内下载并安装新版本
+- 在线升级：冷启动、回到前台、联网恢复与常驻前台每 5 分钟自动检查更新（启动拉取失败自动重试两次）；弹窗展示更新说明，应用内下载并安装新版本，关闭过的版本不会反复打扰、发布新版会再次推送
 - 远程配置：支持从远端下发配置项
 
 ---
@@ -121,7 +121,7 @@ cd android
 
 ## 测试
 
-`.workbuddy/tests/ui-*.js` 共 26 个 Puppeteer 无头 Chrome 回归脚本，使用假摄像头、假定位与模拟原生桥，覆盖：
+`.workbuddy/tests/ui-*.js` 共 27 个 Puppeteer 无头 Chrome 回归脚本，使用假摄像头、假定位与模拟原生桥，覆盖：
 
 | 脚本 | 范围 |
 |---|---|
@@ -130,6 +130,7 @@ cd android
 | `ui-logo.js` / `ui-styles.js` / `ui-addr-style.js` | LOGO 完整性、9 种版式、33 模板 |
 | `ui-geo.js` / `ui-locacc.js` / `ui-amap.js` / `ui-amap-web.js` / `ui-addr.js` / `ui-addr-auto.js` | 定位、坐标纠偏、地址反查与自动重试 |
 | `ui-update.js` / `ui-update-style.js` / `ui-update-fit.js` | 在线升级逻辑、弹窗样式与多屏尺寸显示完整性 |
+| `ui-update-push.js` | 更新推送可靠性：冷启动/回前台补查、失败自动重试、关闭版本不重复弹 |
 | `ui-login.js` / `ui-cloud.js` / `ui-remotecfg.js` | 登录、云相册 / 上传、远程配置 |
 | `ui-album.js` / `ui-local.js` / `ui-beauty.js` / `ui-beauty-edit.js` / `ui-clock.js` / `ui-perf.js` / `ui-v18.js` | 相册、本地网盘、美颜算法与精调面板、照片编辑美颜（祛斑/亮眼/瘦鼻/小脸/对比原图/视频美颜）、校时、性能、历史功能回归 |
 

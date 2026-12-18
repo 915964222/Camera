@@ -6683,7 +6683,24 @@
   let appVerCode = 0, appVerName = '1.0';
   let upInfo = null;           // 当前解析出的版本清单
   let upDownloading = false;
+  let upChecking = false;      // 正在拉取清单，避免回前台/定时器并发重复请求
   let upLastCheckAt = 0;
+  let upRetryTimer = null, upRetryCount = 0;
+  const UP_RETRY_MS = [5000, 15000];    // 自动检查失败（如启动时网络未就绪）的自动重试间隔
+  const UP_AUTO_GAP = 60 * 1000;        // 回到前台/定时巡检的最小检查间隔
+  const UP_SKIP_KEY = 'zhuangwei_update_skip';
+  function loadUpSkip() {
+    try { return Number(JSON.parse(localStorage.getItem(UP_SKIP_KEY) || '{}').code) || 0; } catch (e) { return 0; }
+  }
+  // 用户点 × 关闭过的版本号：同一版本自动检查不再反复弹，手动检查仍会弹
+  let upSkipCode = loadUpSkip();
+  function saveUpSkip(code) {
+    upSkipCode = Number(code) || 0;
+    try {
+      if (upSkipCode) localStorage.setItem(UP_SKIP_KEY, JSON.stringify({ code: upSkipCode, at: Date.now() }));
+      else localStorage.removeItem(UP_SKIP_KEY);
+    } catch (e) { }
+  }
 
   function readAppVersion() {
     try {
@@ -6737,28 +6754,62 @@
     };
   }
 
-  // 检查更新：manual=true 时即使已是最新也给出提示
+  // 检查更新：manual=true 时即使已是最新也给出提示（并忽略「已关闭该版本」）
   async function checkUpdate(manual) {
-    if (upDownloading) return;
+    if (upDownloading || upChecking) return false;
     if (!updateUrl) { if (manual) toast('请先设置更新地址'); return false; }
+    upChecking = true;
     upLastCheckAt = Date.now();
     if (manual) toast('正在检查更新…', 1200);
-    let j = parseManifest(await fetchManifest(updateUrl));
-    if (!j && updateUrl !== DEFAULT_UPDATE_URL) {
-      // 自定义/旧地址失效时回退内置升级源，避免用户永远收不到更新
-      const fb = parseManifest(await fetchManifest(DEFAULT_UPDATE_URL));
-      if (fb) { j = fb; updateUrl = DEFAULT_UPDATE_URL; saveConfig(); refreshSheetValues(); }
+    let j = null;
+    try {
+      j = parseManifest(await fetchManifest(updateUrl));
+      if (!j && updateUrl !== DEFAULT_UPDATE_URL) {
+        // 自定义/旧地址失效时回退内置升级源，避免用户永远收不到更新
+        const fb = parseManifest(await fetchManifest(DEFAULT_UPDATE_URL));
+        if (fb) { j = fb; updateUrl = DEFAULT_UPDATE_URL; saveConfig(); refreshSheetValues(); }
+      }
+    } finally { upChecking = false; }
+    if (!j) {
+      if (manual) toast('检查失败：更新地址不可用或清单格式错误', 3000);
+      else scheduleUpdateRetry();     // 静默失败（启动时没网等）自动重试，不会一次失败就彻底错过更新
+      return false;
     }
-    if (!j) { if (manual) toast('检查失败：更新地址不可用或清单格式错误', 3000); return false; }
+    upRetryCount = 0;
+    clearTimeout(upRetryTimer); upRetryTimer = null;
     upInfo = j;
     const hasNew = j.code > appVerCode;
     if (!hasNew) {
+      if (upSkipCode) saveUpSkip(0);   // 已经升上来了，清掉旧的「已关闭」记录
       if (manual) toast('已是最新版本（' + appVerName + '）');
       $('valCheckUpdate').textContent = '已是最新 · 点击检查';
       return false;
     }
+    $('valCheckUpdate').textContent = '发现新版本 ' + j.name + ' · 点击升级';
+    if (!manual && upSkipCode === j.code) return false;   // 关闭过这个版本，自动检查不再打扰
+    if (!manual && recorder && recorder.state === 'recording') return true;  // 录像中先不打断，恢复/下轮自动弹
     showUpdateSheet(j);
     return true;
+  }
+
+  // 自动检查（静默）：冷启动、回到前台、联网恢复、定时巡检都会调用
+  function autoCheckUpdate(force) {
+    if (!updateUrl || !(window.NativeCloud && window.NativeCloud.fetchManifest)) return;
+    if (document.visibilityState === 'hidden') return;
+    if (upDownloading || upChecking) return;
+    if ($('updateSheet').classList.contains('open')) return;
+    if (recorder && recorder.state === 'recording') return;
+    if (!force && Date.now() - upLastCheckAt < UP_AUTO_GAP) return;
+    checkUpdate(false);
+  }
+
+  // 自动检查失败后按间隔重试；切到后台暂停，回前台由 __zwResume 接手
+  function scheduleUpdateRetry() {
+    if (upRetryCount >= UP_RETRY_MS.length) return;
+    if (document.visibilityState === 'hidden') return;
+    clearTimeout(upRetryTimer);
+    const wait = UP_RETRY_MS[upRetryCount++];
+    upRetryTimer = setTimeout(() => { upRetryTimer = null; autoCheckUpdate(true); }, wait);
   }
 
   // 更新说明 → 项目符号列表：去掉清单里自带的序号/圆点，按行拆分
@@ -7955,7 +8006,10 @@
   $('rowUpdateUrl').onclick = () => openField('updateUrl', '在线升级地址', updateUrl,
     '填版本清单 JSON 的地址（https://…/version.json）。留空则不检查更新。清单格式见说明页。',
     'https://example.com/version.json');
-  $('upCancel').onclick = () => { $('updateSheet').classList.remove('open'); upDownloading = false; upActionMode = ''; };
+  $('upCancel').onclick = () => {
+    if (upInfo && upInfo.code > appVerCode) saveUpSkip(upInfo.code);   // 记住已关闭的版本，自动检查不再反复弹
+    $('updateSheet').classList.remove('open'); upDownloading = false; upActionMode = '';
+  };
   $('upNotes').addEventListener('scroll', updateNotesFade, { passive: true });
   window.addEventListener('resize', updateNotesFade);
   $('upAction').onclick = () => {
@@ -9037,11 +9091,12 @@
   setTimeout(() => { refreshLegacyPlace(); }, 900);
   // 校时：取网络时间与系统时钟比对
   setTimeout(() => { checkClockSkew(); }, 900);
-  // 启动静默检查更新（APK 内用原生桥拉取，不打断用户操作），失败完全静默；
+  // 启动静默检查更新（APK 内用原生桥拉取，不打断用户操作），失败自动重试；
   // 浏览器/测试环境没有原生拉取桥就不自动查，避免无关页面被更新弹层打断，手动检查仍可用
-  setTimeout(() => {
-    if (updateUrl && window.NativeCloud && window.NativeCloud.fetchManifest) checkUpdate(false);
-  }, 2200);
+  setTimeout(() => { autoCheckUpdate(true); }, 2200);
+  // 常驻前台（装维师傅长时间开着 App）时定时巡检；失败由 scheduleUpdateRetry 兜底
+  setInterval(() => { autoCheckUpdate(false); }, 5 * 60 * 1000);
+  window.addEventListener('online', () => { autoCheckUpdate(true); });
 
   // 调试出口：供 WebView 调试与自动化测试访问内部状态
   window.__zw = {
@@ -9076,6 +9131,9 @@
     get netTimeSrc() { return netTimeSrc; },
     get amapKey() { return amapKey; }, set amapKey(v) { amapKey = v; },
     get updateUrl() { return updateUrl; }, set updateUrl(v) { updateUrl = v; },
+    get upSkipCode() { return upSkipCode; }, get upChecking() { return upChecking; },
+    get upLastCheckAt() { return upLastCheckAt; },
+    autoCheckUpdate, saveUpSkip,
     get wmPaints() { return window.__wmPaints || 0; },
     get lastShotMs() { return window.__lastShotMs || 0; },
     get directMode() { return directMode; },
@@ -9113,10 +9171,11 @@
     setMode, openVideo, startRecord, stopRecord, pickMime
   };
 
-  // 回到前台（原生 onResume / 页面 visible）自动补定位或补地址：
-  // 切回 App 后不点按钮也能拿到最新地址；手动填过地点的不覆盖
+  // 回到前台（原生 onResume / 页面 visible）自动补定位/补地址，并顺带检查一次更新：
+  // 应用常驻后台时不会重新加载页面，只有回前台检查才能及时收到新版本推送
   window.__zwResume = function () {
     if (document.visibilityState === 'hidden') return;
+    autoCheckUpdate(false);
     if (geoBusy) return;
     if (!geoReady || !place || place === '未识别地址') { geo(false, true); return; }
     if (placeManual) return;

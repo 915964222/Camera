@@ -1,7 +1,7 @@
 {
-  "versionCode": 46,
-  "versionName": "1.9.19",
-  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.19_debug.apk?sharecode=QZM4JCRY6A",
-  "notes": "美颜参考美图秀秀人像美容升级：新增祛斑祛痘、小脸、瘦鼻、亮眼\n一键美颜升级为「自然 / 清透 / 精致」三档，精调按肤质 / 脸型 / 五官分组共 9 项\n照片编辑面板也能美颜，与镜头美颜共用参数并实时预览\n新增「按住对比」随时查看原图；修复视频只开美白 / 红润不生效",
-  "size": 4517501
+  "versionCode": 47,
+  "versionName": "1.9.20",
+  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.20_debug.apk?sharecode=QZM4JCRY6A",
+  "notes": "修复收不到更新推送：应用从后台唤起时也会自动检查更新\n启动时网络未就绪导致检查失败会自动重试，不再一次失败就错过\n常驻前台每 5 分钟自动巡检，联网恢复时立即补查\n点 × 关闭过的版本不会反复弹窗，有新版本会再次提醒",
+  "size": 4518775
 }
