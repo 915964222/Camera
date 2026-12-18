@@ -1145,6 +1145,55 @@
     .up-btn { min-height: 46px; margin-top: 12px; }
     .up-tip { margin-top: 8px; }
   }
+
+  /* ===== 相册导入 · 照片预览页 ===== */
+  #impView { position: absolute; inset: 0; z-index: 6; display: none; pointer-events: none; }
+  body.import-preview #impView { display: block; animation: fadeIn .18s ease; }
+  /* 预览页隐藏拍摄台与顶栏，整屏照片 + 水印视觉（画布每帧重绘） */
+  body.import-preview .panel,
+  body.import-preview .topbar,
+  body.import-preview .cloudchip { display: none !important; }
+  /* 预览画面收在底部操作条上方，水印不会被按钮挡住 */
+  body.import-preview #canvas { height: calc(100% - 96px - env(safe-area-inset-bottom, 0px)); }
+  body.import-preview #view { height: calc(100% - 96px - env(safe-area-inset-bottom, 0px)); }
+  #impView .imp-top {
+    position: absolute; left: 0; right: 0; top: 0;
+    padding: calc(env(safe-area-inset-top, 0px) + 12px) 14px 26px;
+    display: flex; align-items: center; gap: 10px; color: #fff;
+    background: linear-gradient(180deg, rgba(4,7,11,.78) 0%, rgba(4,7,11,.32) 62%, rgba(4,7,11,0) 100%);
+  }
+  #impView .imp-close {
+    width: 36px; height: 36px; flex: none; border-radius: 50%; border: 0;
+    background: rgba(16,20,26,.66); color: #fff; display: grid; place-items: center;
+    cursor: pointer; pointer-events: auto;
+  }
+  #impView .imp-close:active { transform: scale(.92); }
+  #impView .imp-close svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  #impView .imp-headtxt { min-width: 0; }
+  #impView .imp-title { font-size: 15px; font-weight: 600; line-height: 1.25; }
+  #impView .imp-sub { font-size: 11.5px; color: rgba(255,255,255,.66); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #impView .imp-bar {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    display: flex; align-items: center; gap: 10px;
+    padding: 30px 16px calc(env(safe-area-inset-bottom, 0px) + 16px);
+    background: linear-gradient(0deg, rgba(4,7,11,.82) 0%, rgba(4,7,11,.36) 62%, rgba(4,7,11,0) 100%);
+  }
+  #impView .imp-btn {
+    height: 46px; padding: 0 15px; border-radius: 14px; border: 1px solid rgba(255,255,255,.2);
+    background: rgba(255,255,255,.1); color: #fff; font-size: 14px; font-family: inherit;
+    display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+    pointer-events: auto; flex: none; white-space: nowrap;
+  }
+  #impView .imp-btn:active { transform: scale(.97); }
+  #impView .imp-btn.main {
+    flex: 1; min-width: 0; border-color: transparent; font-weight: 600;
+    background: linear-gradient(135deg, #2f7cf6, #4f8fff);
+    box-shadow: 0 6px 18px rgba(47,124,246,.36);
+  }
+  @media (max-width: 350px) {
+    #impView .imp-btn { padding: 0 11px; font-size: 13px; }
+    #impView .imp-bar { gap: 8px; padding-left: 12px; padding-right: 12px; }
+  }
 </style>
 </head>
 <body>
@@ -1164,6 +1213,24 @@
 
     <!-- 取景器内的对焦框 -->
     <div class="focusbox" id="focusbox"><i></i><i></i><i></i><i></i></div>
+
+    <!-- 相册导入 · 照片预览页 -->
+    <div class="impview" id="impView">
+      <div class="imp-top">
+        <button class="imp-close" id="impClose" aria-label="返回相机">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+        <div class="imp-headtxt">
+          <div class="imp-title">照片预览</div>
+          <div class="imp-sub" id="impSub">带水印效果预览</div>
+        </div>
+      </div>
+      <div class="imp-bar">
+        <button class="imp-btn" id="impRetake">重选</button>
+        <button class="imp-btn" id="impEdit">编辑</button>
+        <button class="imp-btn main" id="impSave">保存水印照片</button>
+      </div>
+    </div>
 
     <div class="topbar">
       <div class="icgroup">
@@ -7102,6 +7169,11 @@
     }
     shooting = false;
     window.__lastShotMs = shotT0 ? ((window.performance && performance.now) ? performance.now() : Date.now()) - shotT0 : 0;
+    // 相册预览页点「保存水印照片」：成片已交付，自动退回相机
+    if (impExitAfterShot) {
+      impExitAfterShot = false;
+      exitImportPreview(true, true);
+    }
   }
 
   // 计算 SHA-256 指纹
@@ -7850,6 +7922,8 @@
     if (sel.album.on) { selStart('album', false); return '1'; }
     if (sel.local.on) { selStart('local', false); return '1'; }
     if (closeTopSheet()) return '1';
+    // 相册照片预览页：返回键先退回相机，不直接退出 App
+    if (document.body.classList.contains('import-preview')) { exitImportPreview(true); return '1'; }
     // 登录页不再是启动门禁，从「我的」点进来后要能退出去
     if ($('login').classList.contains('show')) { hideLogin(); return '1'; }
     if (recorder && recorder.state === 'recording') { toast('正在录像，请先停止录像', 1600); return '1'; }
@@ -8524,6 +8598,7 @@
 
   function setMode(m) {
     if (mode === m) return;
+    if (document.body.classList.contains('import-preview')) exitImportPreview(false);
     if (recorder && recorder.state === 'recording') stopRecord();
     mode = m;
     document.body.classList.toggle('video-mode', m === 'video');
@@ -8560,22 +8635,119 @@
     const f = e.target.files[0]; if (f) openVideo(f);
     e.target.value = '';
   };
+  // ===== 相册导入：解码 + 缩放 + 照片预览页 =====
+  // 手机原图动辄 4000×3000 甚至 50MP，直接当取景源每帧整张 drawImage 容易卡死/内存溢出，
+  // 解码后统一缩到最长边 2560 以内（高于摄像头成片，足够清晰）再交给画布。
+  const PICK_MAX = 2560;
+  let impExitAfterShot = false;
+  function pickToSource(file) {
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const ok = img => { if (done) return; done = true; resolve(img); };
+      const fail = () => { if (done) return; done = true; reject(new Error('decode failed')); };
+      const closeRaw = raw => { try { if (raw && raw.close) raw.close(); } catch (e) { } };
+      const shrink = raw => {
+        let w = 0, h = 0;
+        try { w = raw.naturalWidth || raw.width || 0; h = raw.naturalHeight || raw.height || 0; } catch (e) { }
+        if (!w || !h) { closeRaw(raw); fail(); return; }
+        const scale = Math.min(1, PICK_MAX / Math.max(w, h));
+        if (raw instanceof HTMLImageElement && scale >= 1) { ok(raw); return; }
+        const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+        const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+        try { cv.getContext('2d').drawImage(raw, 0, 0, cw, ch); } catch (e) { closeRaw(raw); fail(); return; }
+        closeRaw(raw);
+        const fromDataUrl = () => {
+          const im = new Image();
+          im.onload = () => ok(im);
+          im.onerror = fail;
+          try { im.src = cv.toDataURL('image/jpeg', 0.92); } catch (e) { fail(); }
+        };
+        if (typeof cv.toBlob !== 'function' || typeof URL === 'undefined' || !URL.createObjectURL) { fromDataUrl(); return; }
+        try {
+          cv.toBlob(blob => {
+            if (!blob) { fail(); return; }
+            let u = '';
+            try { u = URL.createObjectURL(blob); } catch (e) { fail(); return; }
+            const im = new Image();
+            im.onload = () => { try { URL.revokeObjectURL(u); } catch (e) { } ok(im); };
+            im.onerror = () => { try { URL.revokeObjectURL(u); } catch (e) { } fail(); };
+            im.src = u;
+          }, 'image/jpeg', 0.92);
+        } catch (e) { fromDataUrl(); }
+      };
+      const fromImg = () => {
+        let u = '';
+        try { u = URL.createObjectURL(file); } catch (e) { fail(); return; }
+        const im = new Image();
+        im.onload = () => { try { URL.revokeObjectURL(u); } catch (e) { } shrink(im); };
+        im.onerror = () => { try { URL.revokeObjectURL(u); } catch (e) { } fail(); };
+        im.src = u;
+      };
+      // 优先 createImageBitmap：后台线程解码、按 EXIF 方向摆正；不支持或不认这个文件时退回 <img>
+      if (typeof createImageBitmap === 'function') {
+        let p = null;
+        try { p = createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) { p = null; }
+        if (p && typeof p.then === 'function') {
+          p.then(bmp => shrink(bmp)).catch(() => fromImg());
+          return;
+        }
+      }
+      fromImg();
+    });
+  }
+
+  function enterImportPreview(img) {
+    document.body.classList.add('import-preview');
+    if ($('impSub')) {
+      const w = (img && (img.naturalWidth || img.width)) || 0, h = (img && (img.naturalHeight || img.height)) || 0;
+      $('impSub').textContent = (w && h ? w + ' × ' + h + ' · ' : '') + '带水印效果预览，点保存生成成片';
+    }
+    // 面板收起后取景区占满整屏，画布尺寸要立刻重测，否则还按旧视口裁切
+    measureCanvas(true);
+    invalidateWatermark();
+  }
+
+  function exitImportPreview(backToCam, silent) {
+    if (!document.body.classList.contains('import-preview')) return;
+    document.body.classList.remove('import-preview');
+    $('editSheet').classList.remove('open');
+    impExitAfterShot = false;
+    if (!backToCam) return;
+    source = null;
+    try { const c = canvas.getContext('2d'); if (c) c.clearRect(0, 0, canvas.width, canvas.height); } catch (e) { }
+    video.style.display = '';
+    if (!stream) startCamera();
+    if (!silent) toast('已返回相机', 1100);
+  }
+
   $('fileInput').onchange = e => {
-    const f = e.target.files[0]; if (!f) return;
+    const f = e.target.files[0];
+    e.target.value = '';   // 同一张照片连续选两次也要重新触发 change
+    if (!f) return;
     if (mode === 'video') { openVideo(f); return; }
-    const img = new Image();
-    img.onload = () => {
-      if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+    toast('正在打开照片…', 900);
+    pickToSource(f).then(img => {
+      if (stream) { try { stream.getTracks().forEach(t => t.stop()); } catch (er) { } stream = null; }
       // 关键：把图当成取景源，否则快门拍到的还是摄像头画面
       source = img;
       video.style.display = 'none';
       // 导入的是成图，不该再被取景器的变焦倍率裁掉边缘
       zoom = 1; applyZoom();
       resetEditState();
-      toast('已导入，点快门保存水印照片');
-    };
-    img.onerror = () => toast('图片加载失败，换一张试试');
-    img.src = URL.createObjectURL(f);
+      enterImportPreview(img);
+    }).catch(() => {
+      toast('图片加载失败，请换一张图片试试', 2400);
+    });
+  };
+  $('impClose').onclick = () => exitImportPreview(true);
+  $('impRetake').onclick = () => { if (document.body.classList.contains('import-preview')) $('fileInput').click(); };
+  $('impEdit').onclick = () => openEditSheet();
+  $('impSave').onclick = () => {
+    if (mode === 'video') return;
+    if (shooting) { toast('上一张还在保存，请稍等', 1000); return; }
+    impExitAfterShot = true;
+    toast('正在生成水印照片…', 1000);
+    captureNow();   // 预览页保存即时出图，不走延迟拍摄倒计时
   };
 
   // 分组标题从白卡里提到卡片上方，视觉更接近系统设置的分节
@@ -8661,6 +8833,10 @@
     get wmPaints() { return window.__wmPaints || 0; },
     get lastShotMs() { return window.__lastShotMs || 0; },
     get directMode() { return directMode; },
+    get importPreview() { return document.body.classList.contains('import-preview'); },
+    get sourceTag() { return source ? (source.tagName || '') : ''; },
+    get sourceSize() { return source ? { w: source.videoWidth || source.naturalWidth || 0, h: source.videoHeight || source.naturalHeight || 0 } : null; },
+    pickToSource, enterImportPreview, exitImportPreview,
     get beauty() { return Object.assign({}, beauty); }, set beauty(v) { setBeauty(v); },
     get beautyPreset() { return beautyPreset; },
     get beautyInfo() { return BEAUTY_PRESETS[beautyPreset] || { name: '自定义' }; },

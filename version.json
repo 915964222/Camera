@@ -1,7 +1,7 @@
 {
-  "versionCode": 44,
-  "versionName": "1.9.17",
-  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.17_debug.apk?sharecode=QZM4JCRY6A",
-  "notes": "修复小屏手机上更新弹窗显示不全的问题\n弹窗内容较长时可整体滚动，关闭按钮与火箭插画不再被裁切\n矮屏自动切换紧凑排版，说明列表底部增加渐隐提示\n版本信息条文案精简，窄屏不再折行",
-  "size": 4509861
+  "versionCode": 45,
+  "versionName": "1.9.18",
+  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.18_debug.apk?sharecode=QZM4JCRY6A",
+  "notes": "相册选照片后新增「照片预览」页，直接看到带水印的效果\n预览页可重选、编辑、保存水印照片，保存后自动回到相机\n返回按钮可退回相机继续拍摄\n超大照片自动压缩预览，选图后不再卡住或看不到画面",
+  "size": 4512936
 }
