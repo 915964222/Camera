@@ -103,6 +103,12 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception ignored) { }
     }
 
+    @Override
+    public void onDestroy() {
+        stopNativeLocation();
+        super.onDestroy();
+    }
+
     // ===== 返回键：二次确认，不让人手滑一下就退掉 =====
     // 完全接管返回键：先问网页要不要处理（关面板 / 弹确认层），网页说处理了就不退。
     // 网页还没加载好时才走原生弹框兜底。
@@ -203,20 +209,37 @@ public class MainActivity extends BridgeActivity {
         if (locOk) postGeoRetry();
     }
 
-    // ===== 原生定位兜底：WebView 内核拿不到位置时还有这条路 =====
-    // 只认 2 分钟内的定位：陈旧缓存（例如上次在别处留下的点）绝不冒充当前位置
+    // ===== 原生定位：连续取点，给网页做选优与精化 =====
+    // 只认 30 秒内的定位：更早的缓存可能已经在几条街外，不能冒充当前位置
+    private static final long LOC_FRESH_MS = 30000;
     private static boolean isFreshLocation(Location l) {
         if (l == null) return false;
         long age = System.currentTimeMillis() - l.getTime();
-        return age >= 0 && age <= 120000;
+        return age >= 0 && age <= LOC_FRESH_MS;
+    }
+
+    private android.os.Handler locHandler = null;
+    private LocationListener locListener = null;
+
+    // 撤掉上一轮还没到期的连续监听，避免重复请求叠加耗电
+    private void stopNativeLocation() {
+        if (locListener != null) {
+            try {
+                LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+                if (lm != null) lm.removeUpdates(locListener);
+            } catch (Exception ignored) { }
+            locListener = null;
+        }
+        if (locHandler != null) locHandler.removeCallbacksAndMessages(null);
     }
 
     private void requestNativeLocation() {
         if (!hasLocationPermission()) { sendLoc(null, "permission"); return; }
         LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
         if (lm == null) { sendLoc(null, "noservice"); return; }
+        stopNativeLocation();
 
-        // 先给最后一次已知位置（仅限 2 分钟内的新鲜点，室内也能马上有结果）
+        // 先给最后一次已知位置（仅限 30 秒内的新鲜点，室内也能马上有结果）
         Location best = null;
         for (String p : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
             try {
@@ -228,22 +251,27 @@ public class MainActivity extends BridgeActivity {
         }
         if (best != null) sendLoc(best, null);
 
+        // 连续监听 25 秒：GPS 首点常很粗、几秒后才收敛到 5~10 米，多收几个点交给网页选优/精化；
+        // 之前只 requestSingleUpdate 一次，首点不准就再没有机会纠正。
         final LocationListener lis = new LocationListener() {
             @Override public void onLocationChanged(Location l) { if (isFreshLocation(l)) sendLoc(l, null); }
             @Override public void onStatusChanged(String provider, int status, Bundle extras) { }
             @Override public void onProviderEnabled(String provider) { }
             @Override public void onProviderDisabled(String provider) { }
         };
+        locListener = lis;
         for (String p : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
             try {
                 if (!lm.isProviderEnabled(p)) continue;
+                long minMs = LocationManager.GPS_PROVIDER.equals(p) ? 1000L : 2000L;
+                lm.requestLocationUpdates(p, minMs, 0f, lis, Looper.getMainLooper());
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     lm.getCurrentLocation(p, null, getMainExecutor(), l -> { if (isFreshLocation(l)) sendLoc(l, null); });
-                } else {
-                    lm.requestSingleUpdate(p, lis, Looper.getMainLooper());
                 }
             } catch (Exception ignored) { }
         }
+        if (locHandler == null) locHandler = new android.os.Handler(Looper.getMainLooper());
+        locHandler.postDelayed(this::stopNativeLocation, 25000L);
     }
 
     private void sendLoc(final Location l, final String err) {

@@ -101,7 +101,7 @@ window.__T = { urls: [], calls: 0, loc: { lat: 30.2741, lon: 120.1551, acc: 12 }
     }, '浙江省杭州市拱墅区莫干山路100号');
     await sleep(700);   // 让启动自动定位这一轮走完
     await p.evaluate(() => window.__zw.geo(true));
-    await sleep(350);
+    await sleep(1300);
     const r = await p.evaluate(() => ({
       place: window.__zw.place, manual: window.__zw.placeManual, auto: window.__zw.autoPlace,
       urls: window.__T.urls.slice(), val: document.getElementById('valPlace').textContent
@@ -177,7 +177,7 @@ window.__T = { urls: [], calls: 0, loc: { lat: 30.2741, lon: 120.1551, acc: 12 }
     });
     await sleep(600);
     await p.evaluate(() => window.__zw.geo(true));
-    await sleep(350);
+    await sleep(1200);
     const first = await p.evaluate(() => window.__zw.place);
     ok('全部源失败先落未识别地址', first === '未识别地址', first);
     await p.evaluate(() => {
@@ -200,7 +200,7 @@ window.__T = { urls: [], calls: 0, loc: { lat: 30.2741, lon: 120.1551, acc: 12 }
     });
     await sleep(600);
     await p.evaluate(() => window.__zw.geo(true));
-    await sleep(350);
+    await sleep(1200);
     const opened = await p.evaluate(() => {
       document.getElementById('rowPlace').click();
       const v = document.getElementById('fieldInput').value;
@@ -215,7 +215,7 @@ window.__T = { urls: [], calls: 0, loc: { lat: 30.2741, lon: 120.1551, acc: 12 }
       window.__T.loc = { lat: 30.21, lon: 120.21, acc: 10 };
     });
     await p.evaluate(() => window.__zw.geo(false, true));
-    await sleep(350);
+    await sleep(1200);
     const moved = await p.evaluate(() => window.__zw.place);
     ok('没改地点文字则换地方后仍自动更新地址', moved === '杭州市滨江区 · 江南大道2号', moved);
 
@@ -231,7 +231,7 @@ window.__T = { urls: [], calls: 0, loc: { lat: 30.2741, lon: 120.1551, acc: 12 }
       window.__T.loc = { lat: 30.29, lon: 120.02, acc: 10 };
     });
     await p.evaluate(() => window.__zw.geo(false, true));
-    await sleep(350);
+    await sleep(1200);
     const kept = await p.evaluate(() => window.__zw.place);
     ok('手填地点不会被自动定位覆盖', kept === '手填工地A', kept);
     await p.close();
@@ -248,7 +248,7 @@ window.__T = { urls: [], calls: 0, loc: { lat: 30.2741, lon: 120.1551, acc: 12 }
     });
     await sleep(600);
     await p.evaluate(() => window.__zw.geo(true));
-    await sleep(350);
+    await sleep(1200);
     const before = await p.evaluate(() => ({ place: window.__zw.place, calls: window.__T.calls }));
     await p.evaluate(() => {
       window.__T.http = () => window.__rg('江苏省南京市鼓楼区中山北路9号');
@@ -256,7 +256,7 @@ window.__T = { urls: [], calls: 0, loc: { lat: 30.2741, lon: 120.1551, acc: 12 }
     });
     const r = await p.evaluate(() => {
       window.__zwResume();
-      return new Promise(res => setTimeout(() => res({ place: window.__zw.place, calls: window.__T.calls }), 350));
+      return new Promise(res => setTimeout(() => res({ place: window.__zw.place, calls: window.__T.calls }), 1200));
     });
     ok('定位失败状态下回前台会重新定位', r.calls > before.calls, before.calls + ' → ' + r.calls);
     ok('回前台后地址自动补齐', r.place === '南京市鼓楼区 · 中山北路9号', r.place);

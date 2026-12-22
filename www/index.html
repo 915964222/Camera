@@ -2296,6 +2296,7 @@
   let placeCoord = '';         // 当前地点对应的坐标，用于判断「换地方了」
   let autoPlace = '';          // 最近一次自动反查得到的地点，用于判断手填是否真的改过
   let geoBusy = false, geoWatch = null, geoBusyAt = 0, geoTimer = null, geoSeq = 0;
+  let geoConfirmTimer = null, geoRefineTimer = null, geoRefineUntil = 0;   // 落地确认 / 粗点精化监听
   let geoRetryCount = 0, geoRetryTimer = null, geoLastOkAt = 0;   // 自动重试与最近一次成功定位
   let geoManual = false;                                         // 本轮是否用户主动触发（用于失败提示）
   let placeRetryCount = 0, placeRetryTimer = null;                // 地址反查失败后的自动重试
@@ -6141,52 +6142,50 @@
     if (typeof t !== 'number' || !isFinite(t) || t <= 0) return 0;
     return Math.max(0, Date.now() - t);
   }
-  const GEO_STALE_MS = 120000;    // 超过 2 分钟的定位缓存不可信，直接丢弃
-  const GEO_GOOD_ACC = 20;        // 新鲜且精度 ≤20 米立刻收工
-  const GEO_SOFT_MS = 15000;      // 15 秒时精度 ≤80 米也落地
-  const GEO_HARD_MS = 25000;      // 最多等 25 秒，有粗点也先用
-
-  // 原生定位兜底：仅 APK 内有 NativeSaver，浏览器里直接返回 null
-  // seq 用来隔离轮次；onPos 回流式多次回调，先粗后精可更新
-  function nativeGeolocate(seq, onPos) {
-    return new Promise(resolve => {
-      const ns = window.NativeSaver;
-      if (!ns || !ns.requestLocation) { resolve(null); return; }
-      let done = false, to = null;
-      const finish = v => {
-        if (done) return;
-        done = true;
-        if (to) clearTimeout(to);
-        const stale = seq !== geoSeq;          // 已被更新的定位轮次取代
-        if (!stale) {
-          window.__nativeLoc = null;
-          window.__nativeLocFail = null;
-        }
-        resolve(stale ? null : v);
-      };
-      to = setTimeout(() => finish(null), GEO_HARD_MS + 2000);
-      window.__nativeLoc = (lat, lon, acc, heading, ts) => {
-        if (done || seq !== geoSeq) return;
-        const p = {
-          coords: {
-            latitude: lat, longitude: lon,
-            accuracy: acc > 0 ? acc : null,
-            heading: (heading !== undefined && heading >= 0) ? heading : null,
-            timestamp: (typeof ts === 'number' && ts > 0) ? ts : null
-          }
-        };
-        if (onPos) onPos(p);
-        if (acc > 0 && acc <= 10) finish(p);   // 足够准就收尾
-      };
-      window.__nativeLocFail = () => finish(null);
-      try { if (!ns.requestLocation()) finish(null); } catch (e) { finish(null); }
-    });
+  // 取点与落地策略（__zw.geoConfig 可在测试里临时调整时间参数）：
+  //  - 超过 30 秒的缓存点不用于落地（旧点可能已经在几条街外），仅在完全没新点时兜底
+  //  - 精度 ≤8 米：0.25 秒稳定确认后落地；≤20 米：0.7 秒确认，期间来了更准的点就替换
+  //  - 4.5 秒内拿到 ≤50 米、9 秒内拿到 ≤150 米落地；15 秒硬超时用当前最优点
+  //  - 落地后若精度仍 >20 米，保持监听最多 45 秒：拿到明显更准的点自动更新坐标与地址
+  //  - 同精度档的相近点做加权融合，单点 GPS 抖动 10~30 米的随机偏移会被平滑掉
+  const GEO_CFG = {
+    staleMs: 30000, instantAcc: 8, confirmAcc: 20, goodAcc: 50, midAcc: 150,
+    instantMs: 250, confirmMs: 700, softMs: 4500, midMs: 9000, hardMs: 15000,
+    refineMs: 45000, fineAcc: 20, fuseSpanMs: 10000, maxRefineUpdates: 3
+  };
+  function isValidCoord(lat, lon) {
+    if (typeof lat !== 'number' || typeof lon !== 'number' || !isFinite(lat) || !isFinite(lon)) return false;
+    if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return false;
+    // (0,0) 是定位尚未就绪时常见的垃圾点，绝不是实际位置
+    if (Math.abs(lat) < 1e-4 && Math.abs(lon) < 1e-4) return false;
+    return true;
+  }
+  function pointAcc(c) {
+    const a = c && c.accuracy;
+    return (typeof a === 'number' && isFinite(a) && a > 0 && a < 9000) ? a : 9999;
   }
 
-  // 定位：连续取点，用「新鲜 + 精度最好」的一次落地
-  // 单次 getCurrentPosition 常返回缓存的粗定位（WiFi/基站偏差可达几百米），
-  // 而且缓存可能是上次在别处留下的 —— 超过 2 分钟的点直接丢弃，绝不把旧位置当现在。
-  // 新鲜且 ≤20 米立刻收工；15 秒精度 ≤80 米先落地；最晚 25 秒用当前最优点。
+  // 原生定位桥：仅 APK 内有 NativeSaver。流式接收多个点（系统连续定位先粗后精），
+  // 由 geo() 统一做缓存过滤、选优、融合与落地后的精化；seq 用来隔离轮次。
+  function nativeGeolocate(seq, onPos, onFail) {
+    const ns = window.NativeSaver;
+    if (!ns || !ns.requestLocation) return false;
+    window.__nativeLoc = (lat, lon, acc, heading, ts) => {
+      if (seq !== geoSeq) return;
+      const p = {
+        coords: {
+          latitude: lat, longitude: lon,
+          accuracy: (typeof acc === 'number' && isFinite(acc) && acc > 0) ? acc : null,
+          heading: (heading !== undefined && heading >= 0) ? heading : null,
+          timestamp: (typeof ts === 'number' && ts > 0) ? ts : null
+        }
+      };
+      if (onPos) onPos(p);
+    };
+    window.__nativeLocFail = () => { if (seq === geoSeq && onFail) onFail(); };
+    try { return !!ns.requestLocation(); } catch (e) { return false; }
+  }
+
   function scheduleGeoRetry() {
     if (geoRetryTimer || geoRetryCount >= 2) return;
     const delay = geoRetryCount === 0 ? 2500 : 6000;
@@ -6196,6 +6195,10 @@
       if (!geoReady || !place) geo(false, true);
     }, delay);
   }
+  // 定位：连续取点 → 缓存过滤 → 分档确认 → 选优融合 → 落地 → 粗点继续精化
+  // 之前「定位不准」的根因：首个 WiFi/融合点（常虚报 15~20 米）或 25 秒硬超时的粗点一落地就停掉监听，
+  // 之后 GPS 收敛出的精点再也进不来；单点 GPS 10~30 米抖动也直接贴进水印。
+  // 现在：≤8 米 0.25 秒确认、≤20 米 0.7 秒确认且更优点可替换、粗点按档位等待，落地后继续监听精化。
   function geo(force, silent) {
     const hasWeb = !!navigator.geolocation;
     const hasNative = !!(window.NativeSaver && window.NativeSaver.requestLocation);
@@ -6211,79 +6214,235 @@
     // 非主动触发（如启动自动定位）仍防抖：15 秒内的重复调用忽略
     if (!force && geoBusy && Date.now() - geoBusyAt < 15000) return;
 
-    const seq = ++geoSeq;                       // 新一轮，旧轮全部作废
+    const cfg = GEO_CFG;
+    const seq = ++geoSeq;                       // 新一轮，旧轮全部作废；seq 变化后旧回调一律丢弃
     if (geoWatch !== null) { try { navigator.geolocation.clearWatch(geoWatch); } catch (e) { } geoWatch = null; }
     if (geoTimer !== null) { clearTimeout(geoTimer); geoTimer = null; }
+    if (geoConfirmTimer !== null) { clearTimeout(geoConfirmTimer); geoConfirmTimer = null; }
+    if (geoRefineTimer !== null) { clearTimeout(geoRefineTimer); geoRefineTimer = null; }
     geoBusy = true;
     geoBusyAt = Date.now();
-    // 不显示「定位中…」：定位常在几秒内落地，挂个进行中状态反而像卡住
+    geoRefineUntil = 0;
+    const roundAt = geoBusyAt;
 
-    let best = null, settled = false, softTimer = null;
-    const alive = () => seq === geoSeq && !settled;
-    const stopAll = () => {
-      if (geoWatch !== null) { try { navigator.geolocation.clearWatch(geoWatch); } catch (e) { } geoWatch = null; }
+    let best = null, bestAcc = 9999, fallback = null, samples = [];
+    let settled = false, failed = false;
+    let settleAt = 0;
+    let curAcc = 9999, refinePending = null, refineCount = 0;
+
+    const cur = () => seq === geoSeq;
+    const alive = () => cur() && !settled && !failed;
+
+    // 结束本轮：停掉所有收点通道、清定时器并复位状态（只当前轮能动全局状态）
+    const finishAll = () => {
+      if (geoConfirmTimer !== null) { clearTimeout(geoConfirmTimer); geoConfirmTimer = null; }
       if (geoTimer !== null) { clearTimeout(geoTimer); geoTimer = null; }
-      if (softTimer !== null) { clearTimeout(softTimer); softTimer = null; }
-      if (seq === geoSeq) {
-        geoBusy = false;                        // 只让当前轮复位状态
+      if (geoRefineTimer !== null) { clearTimeout(geoRefineTimer); geoRefineTimer = null; }
+      if (cur()) {
+        if (geoWatch !== null) { try { navigator.geolocation.clearWatch(geoWatch); } catch (e) { } geoWatch = null; }
+        geoBusy = false;
+        geoRefineUntil = 0;
         window.__nativeLoc = null;              // 停止接收原生后续回调
         window.__nativeLocFail = null;
       }
     };
-    const settle = pos => { if (!alive()) return; settled = true; stopAll(); applyPosition(pos); };
 
-    // 取点：丢弃超过 2 分钟的旧缓存；新鲜点按精度选优；越准越早收工
-    const take = p => {
-      if (!p || !alive()) return;
-      const c = p.coords || {};
-      if (typeof c.latitude !== 'number' || typeof c.longitude !== 'number' ||
-        isNaN(c.latitude) || isNaN(c.longitude)) return;
-      if (posAgeMs(p) > GEO_STALE_MS) return;   // 旧位置绝不能当现在
-      const a = c.accuracy || 9999;
-      if (!best || a < (best.coords.accuracy || 9999)) best = p;
-      if (a <= GEO_GOOD_ACC) settle(p);          // 新鲜且够准，立即落地
+    const failRound = msg => {
+      if (!alive()) return;
+      failed = true;
+      finishAll();
+      $('geoText').textContent = '获取定位';
+      if (!silent && msg) toast(msg, 3200);
     };
 
-    // 原生定位并行兜底（流式回调：先粗后精都能进入选优）
-    nativeGeolocate(seq, take).then(p => { if (p) take(p); });
+    // 同精度档的相近点做加权融合：单点 GPS 抖动 10~30 米，多点质心明显更稳
+    const fused = pt => {
+      const now = Date.now();
+      const bAcc = pointAcc(pt.coords);
+      const bc = wgs2gcj(pt.coords.latitude, pt.coords.longitude);
+      const keep = [];
+      for (const s of samples) {
+        if (now - s.at > cfg.fuseSpanMs) continue;
+        const a = pointAcc(s.coords);
+        if (a > bAcc * 1.6 + 8) continue;                 // 粗点不混进精点
+        const g = wgs2gcj(s.coords.latitude, s.coords.longitude);
+        if (distM(bc, g) > Math.max(25, bAcc * 1.6)) continue;   // 相距太远的点不参与
+        keep.push(s);
+      }
+      if (keep.length < 2) return pt;
+      let wSum = 0, latSum = 0, lonSum = 0;
+      for (const s of keep) {
+        const a = pointAcc(s.coords);
+        const w = 1 / (a * a + 1);
+        wSum += w; latSum += s.coords.latitude * w; lonSum += s.coords.longitude * w;
+      }
+      if (!wSum) return pt;
+      return {
+        coords: {
+          latitude: latSum / wSum, longitude: lonSum / wSum,
+          accuracy: Math.max(3, bAcc * .85),
+          heading: pt.coords.heading, timestamp: pt.coords.timestamp
+        }
+      };
+    };
 
-    // 软超时：15 秒时若已有 ≤80 米的点就先落地，不再干等
-    softTimer = setTimeout(() => {
-      if (!alive()) return;
-      if (best && (best.coords.accuracy || 9999) <= 80) settle(best);
-    }, GEO_SOFT_MS);
+    // 精度档位对应的最早落地时间（从本轮开始算）
+    const tierAt = acc => acc <= cfg.instantAcc ? cfg.instantMs
+      : acc <= cfg.confirmAcc ? cfg.confirmMs
+        : acc <= cfg.goodAcc ? cfg.softMs
+          : acc <= cfg.midAcc ? cfg.midMs : Infinity;
 
-    // 硬超时：最多等 25 秒，有粗定位也先用，比空着强
+    // 落地（首轮或精化更新）
+    const doSettle = (pt, isRefine) => {
+      if (!cur()) return;
+      if (!isRefine) {
+        if (settled || failed) return;
+        settled = true;
+        if (geoConfirmTimer !== null) { clearTimeout(geoConfirmTimer); geoConfirmTimer = null; }
+        if (geoTimer !== null) { clearTimeout(geoTimer); geoTimer = null; }
+      }
+      const p = isRefine ? pt : fused(pt);
+      const prevAcc = curAcc;
+      curAcc = pointAcc(p.coords);
+      if (curAcc > cfg.fineAcc) {
+        // 粗点先落地，但保持监听：后面拿到明显更准的点自动更新坐标与地址（最多 refineMs）
+        geoRefineUntil = Date.now() + cfg.refineMs;
+        if (geoRefineTimer !== null) clearTimeout(geoRefineTimer);
+        geoRefineTimer = setTimeout(() => { finishAll(); }, cfg.refineMs + 500);
+      } else {
+        finishAll();
+      }
+      applyPosition(p, { refine: isRefine, oldAcc: isRefine ? prevAcc : 0 });
+    };
+
+    // 安排落地：按当前最优点所在档位等待；更优点到达可让落地提前
+    const scheduleSettle = (forceRe) => {
+      if (!alive() || !best) return;
+      const now = Date.now();
+      const tA = tierAt(bestAcc);
+      if (!isFinite(tA)) return;
+      const target = Math.max(roundAt + tA, now + (bestAcc <= cfg.instantAcc ? cfg.instantMs : cfg.confirmMs));
+      if (geoConfirmTimer !== null) {
+        if (!forceRe && target >= settleAt) return;   // 已有更早的安排，不推迟
+        clearTimeout(geoConfirmTimer);
+      }
+      settleAt = target;
+      geoConfirmTimer = setTimeout(() => {
+        geoConfirmTimer = null;
+        if (!alive() || !best) return;
+        if (Date.now() + 5 >= Math.max(roundAt + tierAt(bestAcc), roundAt + (bestAcc <= cfg.instantAcc ? cfg.instantMs : cfg.confirmMs))) {
+          doSettle(best, false);
+        } else {
+          scheduleSettle(true);     // 还没到新档位对应时间：按更优点重新排队
+        }
+      }, Math.max(0, target - now));
+    };
+
+    // 首轮取点：校验 → 过滤旧缓存/垃圾点 → 选优 → 分档确认落地
+    const take = p => {
+      if (!alive() || !p) return;
+      const c = p.coords || {};
+      if (!isValidCoord(c.latitude, c.longitude)) return;   // 过滤 (0,0)、越界、NaN 等垃圾点
+      const age = posAgeMs(p);
+      if (age > cfg.staleMs) return;                        // 超过 30 秒的缓存绝不用于落地
+      const acc = pointAcc(c);
+      const pt = {
+        coords: {
+          latitude: c.latitude, longitude: c.longitude, accuracy: acc,
+          heading: (c.heading !== undefined) ? c.heading : null,
+          timestamp: (typeof c.timestamp === 'number') ? c.timestamp : null
+        }
+      };
+      // 超过 8 秒的缓存点只留作「完全没新点」时的兜底，不参与选优与抢先落地
+      if (age > 8000) {
+        if (!fallback || acc < pointAcc(fallback.coords)) fallback = pt;
+        return;
+      }
+      samples.push({ coords: pt.coords, at: Date.now() });
+      if (samples.length > 12) samples.shift();
+      if (acc >= bestAcc) return;
+      best = pt; bestAcc = acc;
+      scheduleSettle(false);
+    };
+
+    // 落地后精化：只接受明显更准的点，且位置确实动了或精度大幅提升才更新（最多 maxRefineUpdates 次）
+    const refineTake = p => {
+      if (!p || !cur()) return;
+      if (Date.now() > geoRefineUntil) return;
+      const c = p.coords || {};
+      if (!isValidCoord(c.latitude, c.longitude)) return;
+      if (posAgeMs(p) > cfg.staleMs) return;
+      const acc = pointAcc(c);
+      if (curAcc <= cfg.fineAcc) return;
+      if (acc >= curAcc * .65) return;                     // 没有明显更准就不换
+      const gcjNow = parseLL(coord);
+      const gcjNew = wgs2gcj(c.latitude, c.longitude);
+      const moved = gcjNow ? distM(gcjNow, gcjNew) : 1e9;
+      if (moved < 6 && acc > curAcc * .5) return;          // 精度只小幅改善且位置没动
+      if (refineCount >= cfg.maxRefineUpdates) return;
+      refinePending = {
+        coords: {
+          latitude: c.latitude, longitude: c.longitude, accuracy: acc,
+          heading: c.heading, timestamp: c.timestamp
+        }
+      };
+      // 防抖：连续几个好点只在最后一个之后更新一次，避免地址反复查询
+      if (geoConfirmTimer !== null) clearTimeout(geoConfirmTimer);
+      geoConfirmTimer = setTimeout(() => {
+        geoConfirmTimer = null;
+        if (!cur() || !refinePending) return;
+        const np = refinePending; refinePending = null;
+        refineCount++;
+        doSettle(np, true);
+      }, 350);
+    };
+
+    const feed = p => {
+      if (!cur()) return;
+      if (settled) { refineTake(p); return; }
+      take(p);
+    };
+
+    // 原生定位流式并行（系统连续定位先粗后精，全部进选优/精化）
+    if (hasNative) {
+      const ok = nativeGeolocate(seq, feed, () => {
+        if (!alive()) return;
+        if (!hasWeb) { failRound('定位不可用，请检查定位权限'); scheduleGeoRetry(); }
+      });
+      if (!ok && !hasWeb) { failRound('定位不可用，请检查定位权限'); scheduleGeoRetry(); }
+    }
+
+    // 硬超时：15 秒还没有合适结果，用当前最优点先落地（落地后仍会继续精化）；连点都没有才算失败
     geoTimer = setTimeout(() => {
       if (!alive()) return;
-      if (best) { settle(best); return; }
-      stopAll();
-      $('geoText').textContent = '获取定位';
-      if (!silent) toast('定位超时，请到开阔处或打开 GPS 后重试', 3200);
+      const fb = best || fallback;
+      if (fb) { doSettle(fb, false); return; }
+      const msg = silent ? '' : '定位超时，请到开阔处或打开 GPS 后重试';
+      failRound(msg);
       scheduleGeoRetry();
-    }, GEO_HARD_MS);
+    }, cfg.hardMs);
 
     // 只有 WebView 内核可用时才挂 watch；纯原生兜底场景跳过
     if (!hasWeb) return;
     try {
       geoWatch = navigator.geolocation.watchPosition(pos => {
-        if (!alive()) return;
-        take(pos);
+        if (!cur()) return;
+        feed(pos);
       }, err => {
-        if (!alive()) return;
-        if (best) { settle(best); return; }
-        settled = true; stopAll();
+        if (!cur() || failed) return;
+        if (settled) return;                      // 精化阶段出错不影响已落地结果
+        if (best) { doSettle(best, false); return; }
+        failed = true;
+        finishAll();
         $('geoText').textContent = '获取定位';
         const denied = !!(err && err.code === 1);
         if (!silent) toast(denied
           ? '定位权限被拒绝，请在系统设置里允许后重试'
           : '定位失败，请到开阔处或打开 GPS 后重试', 3200);
         if (!denied) scheduleGeoRetry();   // 权限被拒需用户操作，不空转重试
-      }, { enableHighAccuracy: true, timeout: GEO_HARD_MS, maximumAge: 0 });
+      }, { enableHighAccuracy: true, timeout: cfg.hardMs, maximumAge: 0 });
     } catch (e) {
-      settled = true; stopAll();
-      $('geoText').textContent = '获取定位';
-      if (!silent) toast('定位不可用：' + ((e && e.message) || '未知原因'));
+      failRound('定位不可用：' + ((e && e.message) || '未知原因'));
       scheduleGeoRetry();
     }
   }
@@ -6307,33 +6466,56 @@
     }, delay);
   }
 
-  async function applyPosition(pos) {
+  async function applyPosition(pos, opts) {
+    const refine = !!(opts && opts.refine);       // 粗点落地后的精化更新
+    const oldAcc = (opts && opts.oldAcc) || 0;
     const c = pos.coords || {};
     const lat = c.latitude, lon = c.longitude;
-    if (typeof lat !== 'number' || typeof lon !== 'number' || isNaN(lat) || isNaN(lon)) {
-      $('geoText').textContent = '获取定位'; toast('定位数据异常，请重试'); return;
+    if (!isValidCoord(lat, lon)) {
+      $('geoText').textContent = '获取定位';
+      if (!refine) toast('定位数据异常，请重试');
+      return;
     }
     const wasManual = geoManual;
-    geoRetryCount = 0;
-    geoManual = false;
+    if (!refine) { geoRetryCount = 0; geoManual = false; }
     geoLastOkAt = Date.now();
-    geoAcc = c.accuracy || 0;
+    const accNum = pointAcc(c);
+    geoAcc = accNum < 9000 ? accNum : 0;
     geoReady = true;
     // 系统定位是 WGS-84，高德/腾讯地图与高德反查都用 GCJ-02：统一纠偏后再显示和查地址，
     // 这样水印坐标贴到高德地图就是实地点，反查地址也不会偏几百米
     const wgs = { lat, lon };
     const gcj = wgs2gcj(lat, lon);
+    const prevLL = parseLL(coord);                // coord 存的是 GCJ-02
+    const moved = prevLL ? distM(prevLL, gcj) : 1e9;
     // 手填过的坐标不被覆盖
     if (!coordManual) coord = fmtCoord(gcj.lat, gcj.lon);
-    if (c.heading !== null && c.heading !== undefined && !isNaN(c.heading) && c.heading >= 0) {
+    if (!refine && c.heading !== null && c.heading !== undefined && !isNaN(c.heading) && c.heading >= 0) {
       bearing = String(Math.round(c.heading));
     }
     $('geoText').textContent = geoLabel();
     saveConfig(); refreshSheetValues();
 
-    // 精度差就如实说，别让人以为很准
-    if (geoAcc > 200) toast('定位偏差较大 ' + fmtAcc(geoAcc) + '，建议到开阔处重新定位', 3200);
-    else if (geoAcc > 50) toast('定位精度 ' + fmtAcc(geoAcc) + '，需要更准可再定位一次', 2600);
+    // 精化时位置只挪了几米且精度提升有限：刷新精度即可，不必重查地址
+    const accBetter = !!(oldAcc && geoAcc && geoAcc < oldAcc * .7);
+    if (refine && moved < 8 && !accBetter) return;
+
+    // 提示只在首轮；粗定位如实提示并引导开启系统「精确位置」（Android 12+ 只给大致位置会偏几公里）
+    let warned = false;
+    if (!refine) {
+      if (geoAcc > 500) {
+        warned = true;
+        toast('当前是粗略定位 ' + fmtAcc(geoAcc) + '，请到系统设置把位置权限改为「精确位置」，或到开阔处重新定位', 4500);
+      } else if (geoAcc > 150) {
+        warned = true;
+        toast('定位偏差较大 ' + fmtAcc(geoAcc) + '，正在继续获取更精准的位置…', 2800);
+      } else if (geoAcc > 50) {
+        warned = true;
+        toast('定位精度 ' + fmtAcc(geoAcc) + '，正在细化位置…', 2200);
+      }
+    } else if (oldAcc > 80 && geoAcc && geoAcc <= 30) {
+      toast('已更新到更精准的位置 ' + fmtAcc(geoAcc), 1800);
+    }
 
     // 手填过地点就不再反查覆盖
     if (!placeManual) {
@@ -6342,6 +6524,8 @@
         place = name; autoPlace = name; placeCoord = coord || fmtCoord(gcj.lat, gcj.lon);
         placeRetryCount = 0;
         if (placeRetryTimer) { clearTimeout(placeRetryTimer); placeRetryTimer = null; }
+      } else if (refine) {
+        // 精化时反查失败：保留原地址，不覆盖也不触发重试
       } else {
         // 反查失败：如果已经换了地方（离上次地点 >300 米），清掉旧地址，
         // 免得把上个工地的地名带到这张照片上；原地则保留原地址
@@ -6356,11 +6540,15 @@
       }
       saveConfig(); refreshSheetValues();
     }
-    weather = await fetchWeather(wgs.lat, wgs.lon);
-    const elev = await fetchElevation(wgs.lat, wgs.lon);
-    if (elev) { elevation = elev; saveConfig(); }
+    if (!refine || moved >= 30) {
+      weather = await fetchWeather(wgs.lat, wgs.lon);
+      const elev = await fetchElevation(wgs.lat, wgs.lon);
+      if (elev) { elevation = elev; saveConfig(); }
+    }
     refreshSheetValues();
-    if (weather) toast('定位成功 · ' + (place.length > 12 ? place.slice(0, 12) + '…' : place), 2200);
+    if (!refine && !warned && weather) {
+      toast('定位成功 · ' + (place.length > 12 ? place.slice(0, 12) + '…' : place), 2200);
+    }
   }
 
   // 旧版本存的长地址（带省名或被加上「附近」）升级后刷新成新格式「市+区 · 小区/地标」
@@ -9236,6 +9424,9 @@
     get autoPlace() { return autoPlace; },
     get amapLastErr() { return amapLastErr; },
     get geoReady() { return geoReady; },
+    get geoAcc() { return geoAcc; },
+    get geoRefining() { return geoBusy && geoRefineUntil > Date.now(); },
+    geoConfig: GEO_CFG,
     get coord() { return coord; }, set coord(v) { coord = v; },
     get elevation() { return elevation; }, set elevation(v) { elevation = v; },
     get humidity() { return humidity; }, set humidity(v) { humidity = v; },

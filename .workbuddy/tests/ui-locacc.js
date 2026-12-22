@@ -111,7 +111,7 @@ window.__L = { mode: 'native', urls: [], web: '', rest: '', watchCb: null, clear
   {
     const p = await newPage();
     await p.evaluate(() => window.__zw.geo(true));
-    await sleep(350);
+    await sleep(1100);   // 10 米点：0.7 秒稳定确认
     const r = await p.evaluate(() => ({
       coord: window.__zw.coord, place: window.__zw.place, urls: window.__L.urls.slice(),
       geoText: document.getElementById('geoText').textContent
@@ -130,7 +130,7 @@ window.__L = { mode: 'native', urls: [], web: '', rest: '', watchCb: null, clear
       window.__zw.amapKey = 'test_key';
       window.__L.urls = [];
       await window.__zw.geo(true);
-      await new Promise(x => setTimeout(x, 300));
+      await new Promise(x => setTimeout(x, 1100));
       return { coord: window.__zw.coord, urls: window.__L.urls.slice(), place: window.__zw.place };
     });
     ok('有 Key 时官方请求坐标也是 GCJ-02（lon,lat 顺序）', r.urls.some(u => /restapi\.amap\.com/.test(u) && /location=120\.15470\d*,30\.27768\d*/.test(u)), r.urls.join(' | '));
@@ -165,7 +165,7 @@ window.__L = { mode: 'native', urls: [], web: '', rest: '', watchCb: null, clear
     await p.evaluate(() => {
       window.__L.watchCb({ coords: { latitude: 31.0, longitude: 120.0, accuracy: 10, timestamp: Date.now() } });
     });
-    await sleep(200);
+    await sleep(1100);
     const fresh = await p.evaluate(() => ({ coord: window.__zw.coord, cleared: window.__L.cleared }));
     ok('新鲜点落地并纠偏为 GCJ-02（31,120 → 30.997835,120.004745）', /30\.997835°N/.test(fresh.coord) && /120\.004745°E/.test(fresh.coord), fresh.coord);
     ok('落地后停止 watch', fresh.cleared >= 1, 'cleared=' + fresh.cleared);
@@ -189,7 +189,7 @@ window.__L = { mode: 'native', urls: [], web: '', rest: '', watchCb: null, clear
     const mid = await p.evaluate(() => ({ coord: window.__zw.coord, cleared: window.__L.cleared }));
     ok('40 米点不立即落地', mid.cleared === 0, 'cleared=' + mid.cleared);
     await p.evaluate(() => window.__L.watchCb({ coords: { latitude: 30.28, longitude: 120.15, accuracy: 12, timestamp: Date.now() } }));
-    await sleep(200);
+    await sleep(1200);
     const fin = await p.evaluate(() => ({ coord: window.__zw.coord, cleared: window.__L.cleared }));
     ok('随后的 12 米精点落地', /30\.277681°N/.test(fin.coord) && /120\.154709°E/.test(fin.coord), fin.coord);
     await p.close();
@@ -199,7 +199,7 @@ window.__L = { mode: 'native', urls: [], web: '', rest: '', watchCb: null, clear
   {
     const p = await newPage();
     await p.evaluate(() => { window.__L.mode = 'coarse-then-fine'; window.__zw.geo(true); });
-    await sleep(450);
+    await sleep(800);
     const r = await p.evaluate(() => ({
       coord: window.__zw.coord, acc: document.getElementById('geoText').textContent, urls: window.__L.urls.slice()
     }));
@@ -213,7 +213,7 @@ window.__L = { mode: 'native', urls: [], web: '', rest: '', watchCb: null, clear
   {
     const p = await newPage();
     await p.evaluate(() => window.__zw.geo(true));
-    await sleep(350);
+    await sleep(1100);
     const r = await p.evaluate(async () => {
       window.__L.urls = [];
       document.getElementById('rowAmap').click();
@@ -228,11 +228,12 @@ window.__L = { mode: 'native', urls: [], web: '', rest: '', watchCb: null, clear
     await p.close();
   }
 
-  // 8. 原生源码：只收 2 分钟内新鲜定位，时间戳传给网页
+  // 8. 原生源码：只收 30 秒内新鲜定位（连续监听 25 秒），时间戳传给网页
   {
     const java = fs.readFileSync(path.resolve(__dirname, '../../android/app/src/main/java/com/zhuangwei/watermarkcam/MainActivity.java'), 'utf8');
-    ok('原生定位过滤超过 2 分钟的旧缓存', /age\s*<=\s*120000/.test(java) && /isFreshLocation/.test(java));
+    ok('原生定位过滤超过 30 秒的旧缓存', /LOC_FRESH_MS\s*=\s*30000/.test(java) && /age\s*<=\s*LOC_FRESH_MS/.test(java) && /isFreshLocation/.test(java));
     ok('原生定位把时间戳作为第 5 个参数传网页', /__nativeLoc\(" \+ l\.getLatitude\(\) \+ "," \+ l\.getLongitude\(\) \+ "," \+ acc \+ "," \+ hd \+ "," \+ l\.getTime\(\)/.test(java));
+    ok('原生连续监听 GPS/网络点并定时清理', /requestLocationUpdates/.test(java) && /removeUpdates/.test(java) && /25000L/.test(java));
   }
 
   ok('全程无页面异常', errors.length === 0, errors.join(' | '));

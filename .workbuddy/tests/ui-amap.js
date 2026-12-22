@@ -128,7 +128,7 @@ let b;
       };
     });
     await p.evaluate(() => window.__zw.geo(true));
-    await sleep(600);
+    await sleep(1400);   // 15 米点需 0.7 秒确认后落地再反查
     const place = await p.evaluate(() => window.__zw.place);
     ok('完整流程地点落地水印地址', place === '杭州市余杭区 · 绿城桂花城', String(place));
     const cell = await p.evaluate(() => document.getElementById('valPlace').textContent);

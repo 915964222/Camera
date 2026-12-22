@@ -78,7 +78,7 @@ window.__geo = { calls: [], nativeCalls: 0, cleared: 0, nativeCb: null, mode: 'n
   {
     const p = await newPage('native');
     await p.evaluate(() => window.__zw.geo(true));
-    await sleep(200);
+    await sleep(1100);   // ≤20 米先做 0.7 秒稳定确认再落地
     const r = await p.evaluate(() => ({ coord: window.__zw.coord, acc: window.__zw.fields && window.__zw.fields.geoAcc, geoText: document.getElementById('geoText').textContent }));
     ok('原生兜底落地坐标（WGS→GCJ 纠偏）', /30\.271771°N/.test(r.coord) && /120\.159794°E/.test(r.coord), JSON.stringify(r));
     ok('原生兜底显示精度', /定位/.test(r.geoText) && /米/.test(r.geoText), r.geoText);
@@ -98,7 +98,7 @@ window.__geo = { calls: [], nativeCalls: 0, cleared: 0, nativeCb: null, mode: 'n
 
     // 模拟用户点了「允许」后 postGeoRetry → geo(true)，紧跟首轮（远小于 15 秒）
     await p.evaluate(() => window.__zw.geo(true));
-    await sleep(200);
+    await sleep(1100);   // 18 米精点：0.7 秒稳定确认后落地
     const afterRetry = await p.evaluate(() => ({ n: window.__geo.nativeCalls, coord: window.__zw.coord, geoText: document.getElementById('geoText').textContent }));
     ok('force 重试未被 busy 吞（原生二次调用）', afterRetry.n === 2, 'nativeCalls=' + afterRetry.n);
     ok('force 重试落地新坐标（GCJ 纠偏）', /39\.905603°N/.test(afterRetry.coord) && /116\.413642°E/.test(afterRetry.coord), afterRetry.coord);
@@ -173,7 +173,7 @@ window.__geo = { calls: [], nativeCalls: 0, cleared: 0, nativeCb: null, mode: 'n
     // 先回传一个粗点（accuracy 200），再回传一个精点（accuracy 12）
     await p.evaluate(() => window.__wp.cb({ coords: { latitude: 31.1, longitude: 121.1, accuracy: 200 } }));
     await p.evaluate(() => window.__wp.cb({ coords: { latitude: 31.230400, longitude: 121.473700, accuracy: 12, heading: 90 } }));
-    await sleep(200);
+    await sleep(1100);
     const r = await p.evaluate(() => ({ coord: window.__zw.coord, cleared: window.__wp.cleared }));
     ok('WebView 精点落地（GCJ 纠偏）', /31\.228458°N/.test(r.coord) && /121\.478223°E/.test(r.coord), r.coord);
     ok('落地后停止 watch', r.cleared >= 1, 'cleared=' + r.cleared);
