@@ -283,6 +283,7 @@ const FAKE = () => {
   }
 
   ok('全程无页面异常', errors.length === 0, errors.join(' | '));
+  [GREEN, RED, BIG, BAD].forEach(f => { try { fs.unlinkSync(f); } catch (e) { } });
   await b.close();
   console.log('\n通过 ' + pass + ' / 失败 ' + fail);
   process.exit(fail ? 1 : 0);
