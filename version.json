@@ -1,7 +1,7 @@
 {
-  "versionCode": 47,
-  "versionName": "1.9.20",
-  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.20_debug.apk?sharecode=QZM4JCRY6A",
-  "notes": "修复收不到更新推送：应用从后台唤起时也会自动检查更新\n启动时网络未就绪导致检查失败会自动重试，不再一次失败就错过\n常驻前台每 5 分钟自动巡检，联网恢复时立即补查\n点 × 关闭过的版本不会反复弹窗，有新版本会再次提醒",
-  "size": 4518775
+  "versionCode": 48,
+  "versionName": "1.9.21",
+  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.21_debug.apk?sharecode=QZM4JCRY6A",
+  "notes": "修复拍照无法对焦：点击取景画面会在点击位置显示对焦框并触发摄像头真实自动对焦\n打开相机自动启用连续自动对焦，远近景切换也能保持清晰\n对焦成功时对焦框变绿提示，1.4 秒后自动消失并恢复连续对焦\n前置镜头自动换算镜像位置，不支持对焦约束的设备优雅降级不影响拍摄",
+  "size": 4521213
 }

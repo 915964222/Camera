@@ -38,6 +38,22 @@
   #view, #canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   #view { display: none; }
   #canvas { display: block; }
+  /* ===== 点击对焦框 ===== */
+  .focusbox {
+    position: absolute; left: 50%; top: 50%; width: 76px; height: 76px;
+    margin: -38px 0 0 -38px; pointer-events: none; z-index: 30;
+    opacity: 0; transform: scale(1.32);
+    transition: opacity .16s ease, transform .18s ease;
+    filter: drop-shadow(0 1px 4px rgba(0,0,0,.5));
+  }
+  .focusbox.show { opacity: 1; transform: scale(1); }
+  .focusbox i { position: absolute; width: 18px; height: 18px; border: 0 solid #ffd34d; }
+  .focusbox i:nth-child(1) { left: 0; top: 0; border-left-width: 2.5px; border-top-width: 2.5px; border-top-left-radius: 5px; }
+  .focusbox i:nth-child(2) { right: 0; top: 0; border-right-width: 2.5px; border-top-width: 2.5px; border-top-right-radius: 5px; }
+  .focusbox i:nth-child(3) { left: 0; bottom: 0; border-left-width: 2.5px; border-bottom-width: 2.5px; border-bottom-left-radius: 5px; }
+  .focusbox i:nth-child(4) { right: 0; bottom: 0; border-right-width: 2.5px; border-bottom-width: 2.5px; border-bottom-right-radius: 5px; }
+  /* 对焦完成：框变绿给出反馈 */
+  .focusbox.ok i { border-color: #7ef2a0; }
   /* ===== 顶部栏 ===== */
   .topbar {
     position: absolute; top: 0; left: 0; right: 0; z-index: 5;
@@ -5782,12 +5798,121 @@
 
   const wait = ms => new Promise(r => setTimeout(r, ms));
 
+  // ===== 点击对焦 =====
+  // 取景画面只是一帧 video，点屏幕不会自己触发硬件对焦；需要显式用 MediaStreamTrack 的
+  // focusMode 约束（Chromium 安卓支持 continuous 连续对焦 / single-shot 单次对焦 / manual 手动距离）
+  let focusSupported = null;     // null 未检测 / true 支持 / false 设备或浏览器不暴露对焦约束
+  let focusRestoreTimer = null;  // 单次对焦后恢复连续对焦的定时器
+  let focusSeq = 0, focusLastAt = 0;
+  function focusCaps() {
+    let t = null;
+    try { t = stream && stream.getVideoTracks ? stream.getVideoTracks()[0] : null; } catch (e) { }
+    if (!t || !t.getCapabilities) return { t: null, modes: [], poi: false };
+    try {
+      const c = t.getCapabilities() || {};
+      const fm = c.focusMode;
+      const modes = Array.isArray(fm) ? fm.slice() : (typeof fm === 'string' ? [fm] : []);
+      return { t, modes, poi: c.pointsOfInterest !== undefined && c.pointsOfInterest !== null };
+    } catch (e) { return { t: null, modes: [], poi: false }; }
+  }
+  // 开流后把对焦模式设为连续自动对焦；设备不支持则静默跳过
+  async function initCameraFocus() {
+    clearTimeout(focusRestoreTimer); focusRestoreTimer = null;
+    focusSeq++;
+    const { t, modes } = focusCaps();
+    if (!t || !t.applyConstraints || !modes.length) { focusSupported = false; return false; }
+    focusSupported = true;
+    const want = modes.indexOf('continuous') >= 0 ? 'continuous'
+      : (modes.indexOf('auto') >= 0 ? 'auto' : modes[0]);
+    try {
+      await t.applyConstraints({ advanced: [{ focusMode: want }] });
+      return true;
+    } catch (e) { focusSupported = false; return false; }
+  }
+  // 点击对焦：优先单次自动对焦（带点选区域，设备支持时），完成后恢复连续对焦
+  async function focusAt(nx, ny, opts) {
+    const { t, modes, poi } = focusCaps();
+    if (!t || !t.applyConstraints) return { ok: false, mode: 'none', reason: 'no-track' };
+    const seq = ++focusSeq;
+    clearTimeout(focusRestoreTimer); focusRestoreTimer = null;
+    const single = modes.indexOf('single-shot') >= 0 ? 'single-shot' : '';
+    const cont = modes.indexOf('continuous') >= 0 ? 'continuous' : (modes.indexOf('auto') >= 0 ? 'auto' : '');
+    const hasPt = typeof nx === 'number' && typeof ny === 'number' && isFinite(nx) && isFinite(ny);
+    const tries = [];
+    if (poi && hasPt && !(opts && opts.noPoi)) {
+      const m = single || cont || 'single-shot';
+      tries.push({ focusMode: m, pointsOfInterest: [{ x: nx, y: ny }] });
+    }
+    if (single) tries.push({ focusMode: single });
+    if (cont) tries.push({ focusMode: cont });
+    if (!tries.length) { focusSupported = false; return { ok: false, mode: '', reason: 'unsupported' }; }
+    let ok = false, mode = '', usedPoi = false;
+    for (let i = 0; i < tries.length; i++) {
+      const c = tries[i];
+      try {
+        await t.applyConstraints({ advanced: [c] });
+        ok = true; mode = c.focusMode; usedPoi = !!c.pointsOfInterest;
+        break;
+      } catch (e) { /* 该约束不被接受，换下一种 */ }
+    }
+    focusSupported = ok ? true : focusSupported;
+    focusLastAt = Date.now();
+    if (ok) window.__focusFrames = (window.__focusFrames || 0) + 1;
+    // 单次对焦完成后切回连续对焦，避免镜头锁死在某个距离；期间又点了一次则丢弃旧恢复
+    if (ok && mode === 'single-shot' && cont && !(opts && opts.noRestore)) {
+      focusRestoreTimer = setTimeout(async () => {
+        if (seq !== focusSeq) return;
+        const cur = focusCaps();
+        if (!cur.t || cur.t !== t) return;
+        try { await t.applyConstraints({ advanced: [{ focusMode: cont }] }); } catch (e) { }
+      }, 1400);
+    }
+    return { ok, mode, poi: usedPoi };
+  }
+  // 点击位置 → 归一化坐标（0~1）：取景按 object-fit:cover 铺满，换算裁切后的可见区域；前置画面镜像翻转 x
+  function tapToFocusPoint(clientX, clientY) {
+    const vr = video.getBoundingClientRect();
+    const vw = video.videoWidth || vr.width || 1, vh = video.videoHeight || vr.height || 1;
+    if (!vr.width || !vr.height) return { x: .5, y: .5 };
+    const scale = Math.max(vr.width / vw, vr.height / vh);
+    const dw = vw * scale, dh = vh * scale;
+    const left = vr.left + (vr.width - dw) / 2, top = vr.top + (vr.height - dh) / 2;
+    let x = (clientX - left) / dw, y = (clientY - top) / dh;
+    x = Math.max(.02, Math.min(.98, x)); y = Math.max(.02, Math.min(.98, y));
+    if (facing === 'user') x = 1 - x;
+    return { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 };
+  }
+  // 点击取景器：显示对焦框并触发真实对焦
+  function handleViewfinderTap(clientX, clientY) {
+    const vp = $('viewport'), fb = $('focusbox');
+    const r = vp.getBoundingClientRect();
+    const bx = Math.max(42, Math.min(Math.max(42, r.width - 42), clientX - r.left));
+    const by = Math.max(42, Math.min(Math.max(42, r.height - 42), clientY - r.top));
+    if (fb) {
+      fb.style.left = bx + 'px';
+      fb.style.top = by + 'px';
+      fb.classList.remove('ok');
+      fb.classList.add('show');
+      clearTimeout(window.__fbTimer);
+      window.__fbTimer = setTimeout(() => { fb.classList.remove('show'); }, 1400);
+    }
+    const pt = tapToFocusPoint(clientX, clientY);
+    return focusAt(pt.x, pt.y).then(res => {
+      if (res && res.ok && fb && fb.classList.contains('show')) fb.classList.add('ok');
+      return res;
+    });
+  }
+
   // 停掉当前摄像头流：切换镜头/释放占用的必经步骤
   function stopCam() {
     if (stream) { try { stream.getTracks().forEach(t => t.stop()); } catch (e) {} }
     stream = null;
     zoomNative = false;            // 旧流已停，原生态标记必须失效
     flashSupported = null;         // 闪光灯能力跟着流走，切镜头后必须重测
+    clearTimeout(focusRestoreTimer); focusRestoreTimer = null;
+    focusSeq++;
+    focusSupported = null;         // 对焦能力跟着流走，新流要重新检测并设连续对焦
+    { const fb = $('focusbox'); if (fb) fb.classList.remove('show', 'ok'); }
     if (flashMode === 'on') {      // 流都停了，灯不能还显示"开"
       flashMode = 'off';
       try { updateFlashUI(); } catch (e) {}
@@ -5910,7 +6035,12 @@
       if (mode === 'video' && !videoEl) $('videoguide').classList.remove('show');
       await video.play();
       if (t && t.applyConstraints) {
-        try { t.applyConstraints({ width: { ideal: 1920 }, height: { ideal: 1080 } }).catch(() => {}); } catch (e) {}
+        try {
+          t.applyConstraints({ width: { ideal: 1920 }, height: { ideal: 1080 } })
+            .catch(() => { }).then(() => initCameraFocus());
+        } catch (e) { initCameraFocus(); }
+      } else {
+        initCameraFocus();
       }
       // 镜头学习：这次开到的镜头真实朝向是什么就记到什么名下，下次切换直开不再试错
       // settings 里读不到 deviceId 时，退回用候选约束里的 id；facingMode 开的读不到就算了
@@ -8286,15 +8416,11 @@
       setMode(m);
     };
   });
-  // 对焦框：点击画面显示对焦框
+  // 对焦框：点击画面显示对焦框并触发摄像头真实对焦
   $('viewport').addEventListener('click', e => {
-    const fb = $('focusbox');
-    const r = $('viewport').getBoundingClientRect();
-    fb.style.left = (e.clientX - r.left) + 'px';
-    fb.style.top = (e.clientY - r.top) + 'px';
-    fb.classList.add('show');
-    clearTimeout(window.__fbTimer);
-    window.__fbTimer = setTimeout(() => fb.classList.remove('show'), 1400);
+    // 点顶部按钮、面板、预览页等交互控件不触发对焦
+    if (e.target && e.target.closest && e.target.closest('button, .ic, .topbar, .funcsheet, .impview, .videoguide, .sheet, .albumgrid')) return;
+    handleViewfinderTap(e.clientX, e.clientY);
   });
   $('btnVerify').onclick = () => $('docSheet').classList.add('open');
   $('docClose').onclick = () => $('docSheet').classList.remove('open');
@@ -9134,6 +9260,9 @@
     get upSkipCode() { return upSkipCode; }, get upChecking() { return upChecking; },
     get upLastCheckAt() { return upLastCheckAt; },
     autoCheckUpdate, saveUpSkip,
+    initCameraFocus, focusAt, tapToFocusPoint, handleViewfinderTap,
+    get focusSupported() { return focusSupported; }, get focusLastAt() { return focusLastAt; },
+    get focusFrames() { return window.__focusFrames || 0; },
     get wmPaints() { return window.__wmPaints || 0; },
     get lastShotMs() { return window.__lastShotMs || 0; },
     get directMode() { return directMode; },
