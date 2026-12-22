@@ -163,7 +163,7 @@ const FAKE = () => {
     ok('保存后退出预览页', s.importing === false, JSON.stringify(s));
     ok('拍摄台恢复显示', s.panelDisp !== 'none', s.panelDisp);
     ok('相机恢复取景', await p.evaluate(async () => { await new Promise(r => setTimeout(r, 500)); return window.__zw.camReady; }));
-    ok('提示已存本机', /已存本机/.test(await p.$eval('#toast', el => el.textContent) || ''), await p.$eval('#toast', el => el.textContent));
+    ok('保存后不再弹已存本机提示', !/已存本机/.test(await p.$eval('#toast', el => el.textContent) || ''), await p.$eval('#toast', el => el.textContent));
     await p.close();
   }
 

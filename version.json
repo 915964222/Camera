@@ -1,7 +1,7 @@
 {
-  "versionCode": 49,
-  "versionName": "1.9.22",
-  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.22_debug.apk?sharecode=QZM4JCRY6A",
-  "notes": "定位精度加固：丢弃 30 秒以上旧缓存与异常垃圾点，按精度分档确认落点，更准的点可替换，相近点多帧融合平滑抖动\n粗定位落地后继续监听精化，拿到明显更准的点自动更新坐标与地址\n原生连续监听 GPS/网络定位 25 秒，解决室内先粗后精却收不到精点的问题\n粗略定位时明确提示去系统设置开启「精确位置」（Android 12+ 只给大致位置会偏几公里）",
-  "size": 4524799
+  "versionCode": 50,
+  "versionName": "1.9.23",
+  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.23_debug.apk?sharecode=QZM4JCRY6A",
+  "notes": "取消拍照保存后的「已存本机：文件名」弹窗提示，拍完更清爽",
+  "size": 4524775
 }
