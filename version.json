@@ -1,7 +1,7 @@
 {
-  "versionCode": 52,
-  "versionName": "1.9.25",
-  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.25_debug.apk?sharecode=QZM4JCRY6A",
-  "notes": "修复工程卡片水印的联通 LOGO：加高标题栏并放大 LOGO，高质量缩图，「中国联通 / China unicom」字样清晰不糊",
-  "size": 4525975
+  "versionCode": 53,
+  "versionName": "1.9.26",
+  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.26_debug.apk?sharecode=QZM4JCRY6A",
+  "notes": "工程卡片水印改用新版官方联通 LOGO 素材并放大显示，红结与「中国联通 / China unicom」字样更清晰",
+  "size": 4665913
 }
