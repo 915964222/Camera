@@ -1,7 +1,7 @@
 {
-  "versionCode": 50,
-  "versionName": "1.9.23",
-  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.23_debug.apk?sharecode=QZM4JCRY6A",
-  "notes": "取消拍照保存后的「已存本机：文件名」弹窗提示，拍完更清爽",
-  "size": 4524775
+  "versionCode": 51,
+  "versionName": "1.9.24",
+  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.24_debug.apk?sharecode=QZM4JCRY6A",
+  "notes": "变焦新增 0.5x 广角档：设备原生支持 0.5 倍时直接调用硬件广角；不支持时取景器显示完整无裁切画面并用模糊底填充空余，不露黑边，成片整帧完整输出",
+  "size": 4525782
 }

@@ -1347,6 +1347,7 @@
       <div class="frow">
         <div class="frow-k">变焦</div>
         <div class="seg" id="zoomSeg">
+          <button data-z="0.5">0.5x</button>
           <button data-z="1" class="sel">1x</button>
           <button data-z="2">2x</button>
           <button data-z="3">3x</button>
@@ -5567,6 +5568,23 @@
     const z = zoomDraw();
     if (z === 1) {
       c.drawImage(src, 0, 0, sw, sh, 0, 0, dw, dh);
+    } else if (z < 1) {
+      // 0.5x 数码广角：整帧完整放入目标画布（比 1x 裁切露出更多画面），
+      // 空余部分用同一帧放大模糊铺底，不露黑边；目标与源同比例时整帧正好铺满，等价全画幅
+      const sameAspect = Math.abs(sw * dh - sh * dw) <= 0.004 * sw * dh;
+      if (sameAspect) {
+        c.drawImage(src, 0, 0, sw, sh, 0, 0, dw, dh);
+      } else {
+        const sc = Math.max(dw / sw, dh / sh) * 1.15;      // 略放大再模糊，避免模糊边缘透底
+        const w0 = sw * sc, h0 = sh * sc;
+        c.save();
+        try { c.filter = 'blur(' + Math.max(8, Math.round(Math.min(dw, dh) * 0.035)) + 'px) brightness(.82)'; } catch (e) {}
+        c.drawImage(src, (dw - w0) / 2, (dh - h0) / 2, w0, h0);
+        c.restore();
+        const sf = Math.min(dw / sw, dh / sh);
+        const wf = sw * sf, hf = sh * sf;
+        c.drawImage(src, (dw - wf) / 2, (dh - hf) / 2, wf, hf);
+      }
     } else {
       const w = sw / z, h = sh / z;
       c.drawImage(src, (sw - w) / 2, (sh - h) / 2, w, h, 0, 0, dw, dh);
@@ -5624,7 +5642,24 @@
     const s = Math.max(dw / rw, dh / rh);
     // 与取景器保持同一倍率：编辑/滤镜预览与最终成片都不能绕过变焦
     const z = zoomDraw();
-    const w = rw * s * z, h = rh * s * z;
+    let w, h;
+    if (z < 1) {
+      // 0.5x 数码广角：整帧完整显示（比 1x 居中裁切露出更多画面），
+      // 上下/左右空余用同一帧放大模糊铺底，不露黑边；目标与画面同比例时整帧正好铺满
+      const sf = Math.min(dw / rw, dh / rh);
+      w = rw * sf; h = rh * sf;
+      if (w < dw - 1 || h < dh - 1) {
+        const bs = s * 1.15;           // 略放大再模糊，避免模糊边缘透底
+        const bw = rw * bs, bh = rh * bs;
+        oc.save();
+        const baseF = oc.filter || 'none';
+        try { oc.filter = (baseF === 'none' ? '' : baseF + ' ') + 'blur(' + Math.max(8, Math.round(Math.min(dw, dh) * 0.035)) + 'px) brightness(.82)'; } catch (e) {}
+        oc.drawImage(src, -bw / 2, -bh / 2, bw, bh);
+        oc.restore();
+      }
+    } else {
+      w = rw * s * z; h = rh * s * z;
+    }
     // 只有预览态才叠柔焦近似美颜；成片走大眼瘦脸 + 肤色磨皮管线，不能重复叠
     const pblur = (forPreview && !compareOn) ? beautyPreviewBlur() : 0;
     if (pblur > 0) {
@@ -5690,7 +5725,8 @@
     if (!cw || !ch) return;
     if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; invalidateWatermark(); }
     const editing = mode !== 'video' && (editState.filter !== 'none' || editState.bright || editState.contrast || editState.satur || editState.rotate || editState.flip);
-    const canDirect = !editing && source === video && !!stream;
+    // 0.5x 数码广角需要画布重排“整帧+模糊底”，不能走 video 直通
+    const canDirect = !editing && source === video && !!stream && zoomDraw() >= 1;
     if (canDirect !== directMode) {
       directMode = canDirect;
       if (!directMode) { video.style.transform = ''; video.style.filter = 'none'; directStyleKey = ''; }
@@ -5718,8 +5754,8 @@
   }
   requestAnimationFrame(loop);
 
-  // 变焦倍率：只接受 1x 及以上（0.5x 广角靠数码变焦做不出来，会露出黑边，已去掉该档）
-  function zoomFactor() { return Math.max(1, Number(zoom) || 1); }
+  // 变焦倍率：支持 0.5x 广角（原生支持 0.5 倍就走硬件广角，否则取景器显示完整无裁切画面模拟广角）
+  function zoomFactor() { return Math.max(0.5, Number(zoom) || 1); }
   // 绘制时还需要裁切多少：原生变焦生效时硬件已经放大了，不能叠第二层
   function zoomDraw() { return zoomNative ? 1 : zoomFactor(); }
 
@@ -5732,12 +5768,15 @@
       return c && c.zoom && typeof c.zoom.max === 'number' ? c.zoom : null;
     } catch (e) { return null; }
   }
-  // 把硬件倍率归位，避免关掉原生优先后与数码变焦叠加成双倍
+  // 把硬件倍率归位到 1x，避免关掉原生优先后与数码变焦叠加成双倍；
+  // 注意不能直接归到 cap.min：支持 0.5 倍广角的镜头 min 是 0.5，归到 0.5 会把画面意外变广
   async function resetNativeZoom() {
     const t = stream && stream.getVideoTracks()[0];
     const cap = nativeZoomCap();
     if (!t || !t.applyConstraints || !cap) return;
-    try { await t.applyConstraints({ advanced: [{ zoom: typeof cap.min === 'number' ? cap.min : 1 }] }); } catch (e) {}
+    const min = typeof cap.min === 'number' ? cap.min : 1;
+    const neutral = Math.min(Math.max(1, min), cap.max);
+    try { await t.applyConstraints({ advanced: [{ zoom: neutral }] }); } catch (e) {}
   }
   // 尝试用原生变焦：真的生效才返回 true，否则交回数码变焦
   async function tryNativeZoom() {
@@ -5749,7 +5788,9 @@
     const max = cap.max;
     // 设备刻度不统一：多数是 1..N 的倍数，少数是厂商自定义区间，按区间线性映射 1x..3x
     const isMultiple = min <= 1.0001 && max >= 1;
-    if (isMultiple && z > max + 1e-3) return false;   // 硬件到不了这档，别硬啃，交给数码变焦
+    // 硬件够不到这档就交回数码变焦：0.5x 需要 min<=0.5（真广角镜头），1x 需要 min<=1
+    if (isMultiple && (z > max + 1e-3 || z < min - 1e-3)) return false;
+    if (!isMultiple && z < 1 - 1e-3) return false;
     const target = isMultiple ? Math.min(Math.max(z, min), max)
       : min + (max - min) * ((Math.min(z, 3) - 1) / 2);
     try { await t.applyConstraints({ advanced: [{ zoom: target }] }); } catch (e) { return false; }
@@ -7450,7 +7491,9 @@
       recCtx.filter = filter || 'none';
       recCtx.globalAlpha = alpha;
       recCtx.translate(rw / 2, rh / 2);
-      const z = zoomDraw();
+      // 录制画布本身就是整幅摄像头画面：数码 0.5x 无法比整帧更广，按整帧录制（与拍照成片一致）；
+      // 真正 0.5x 广角镜头由原生变焦完成，此时 zoomDraw() 已是 1
+      const z = Math.max(1, zoomDraw());
       recCtx.scale(z, z);
       if (mirrorActive(video)) recCtx.scale(-1, 1);   // 前置镜像与预览一致
       recCtx.drawImage(video, -rw / 2, -rh / 2, rw, rh);
@@ -9472,6 +9515,8 @@
     get beautyWarps() { return window.__beautyWarps || 0; },
     beautifyCanvas: (cv, w, h, geo) => beautifyCanvas(cv, w, h, geo),
     get appVerCode() { return appVerCode; }, get appVerName() { return appVerName; },
+    get zoom() { return zoom; }, get zoomNative() { return zoomNative; },
+    zoomFactor, zoomDraw, nativeZoomCap, applyZoom,
     get upInfo() { return upInfo; },
     get mode() { return mode; },
     get videoReady() { return !!(videoEl && window.__vCanvas && videoEl.videoWidth > 0); },
