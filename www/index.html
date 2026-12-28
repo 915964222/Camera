@@ -4317,7 +4317,7 @@
   // 工程卡片风格：蓝标题栏 + 黄施工条 + 灰底信息行
   function drawCard(c, cw, ch, d, rows, u, fs) {
     const padX = u * 0.9, rowH = fs * 1.5;
-    const headH = fs * 2.0;
+    const headH = fs * 2.35;
     const contentH = (fields.content && content) ? fs * 1.9 : 0;
     // 标题栏只在「标题」或「品牌标识」至少开启一项时出现
     const hasTitle = fields.title && !!prjTitle;
@@ -4353,7 +4353,8 @@
     const brandInset = u * 0.62;   // 左侧给圆角留位，红结不再被卡片圆角裁掉
     if (hasBrand) {
       if (brandPick) {
-        const box = fitLogo(brandPick.img, Math.max(fs, maxBrandW - brandInset - fs * 0.7), headH * (brandPick.custom ? 0.58 : 0.66));
+        // 内置横版 LOGO 里「中国联通 + China unicom」笔画细，必须给足高度才清晰（之前 0.66 倍头栏高太小，缩成一团）
+        const box = fitLogo(brandPick.img, Math.max(fs, maxBrandW - brandInset - fs * 0.7), headH * (brandPick.custom ? 0.62 : 0.86));
         brandMap = { img: brandPick.img, custom: brandPick.custom, w: box.w, h: box.h };
         brandW = brandInset + box.w + fs * 0.6;
       } else {
@@ -4384,6 +4385,7 @@
         c.fillStyle = '#fff';
         c.fillRect(bx, by, brandW, headH);
         if (brandMap) {
+          c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';   // 高质量缩图，LOGO 字口不糊
           c.drawImage(brandMap.img, bx + brandInset, by + (headH - brandMap.h) / 2, brandMap.w, brandMap.h);
         } else {
           const kw = knotH * KNOT_ASPECT;
@@ -5020,7 +5022,7 @@
     }
     else if (markStyle === 'capsule') need = (Math.ceil((rows.length + 2) / 2) + 1) * (fs * 2.37) + u;
     else if (markStyle === 'ticket') need = ((fields.title && prjTitle) || unicorn ? fs * 2.15 + u * 0.55 : 0) + (fields.content && content ? fs * 2.45 : 0) + rows.length * fs * 1.68 + u * 2.0;
-    else need = fs * 2 + (fields.content && content ? fs * 1.9 : 0) + rows.length * fs * 1.5 + u * 0.6;
+    else need = fs * 2.35 + (fields.content && content ? fs * 1.9 : 0) + rows.length * fs * 1.5 + u * 0.6;
     // 长地址折行后多占的高度估进去，避免整块被挤到画面外
     if (fields.place && place) need += Math.max(0, Math.ceil(place.length / 16) - 1) * fs * 1.4;
     let k = 1;
