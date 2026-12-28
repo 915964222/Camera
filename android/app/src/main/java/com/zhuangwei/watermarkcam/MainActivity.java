@@ -212,6 +212,9 @@ public class MainActivity extends BridgeActivity {
     // ===== 原生定位：连续取点，给网页做选优与精化 =====
     // 只认 30 秒内的定位：更早的缓存可能已经在几条街外，不能冒充当前位置
     private static final long LOC_FRESH_MS = 30000;
+    // 原生连续监听上限 45 秒：网页侧一轮最长 60 秒（15 秒硬超时 + 45 秒精化），原生覆盖大部分窗口；
+    // 网页提前拿到足够准的点会调 stopLocation 立刻收工，不用每次耗满
+    private static final long LOC_LISTEN_MS = 45000L;
     private static boolean isFreshLocation(Location l) {
         if (l == null) return false;
         long age = System.currentTimeMillis() - l.getTime();
@@ -251,8 +254,9 @@ public class MainActivity extends BridgeActivity {
         }
         if (best != null) sendLoc(best, null);
 
-        // 连续监听 25 秒：GPS 首点常很粗、几秒后才收敛到 5~10 米，多收几个点交给网页选优/精化；
+        // 连续监听：GPS 首点常很粗、几秒后才收敛到 5~10 米，多收几个点交给网页选优/精化；
         // 之前只 requestSingleUpdate 一次，首点不准就再没有机会纠正。
+        // Android 12+ 再加一路 FUSED_PROVIDER（系统融合定位）：室内/弱 GPS 时比单靠网络定位更快更准
         final LocationListener lis = new LocationListener() {
             @Override public void onLocationChanged(Location l) { if (isFreshLocation(l)) sendLoc(l, null); }
             @Override public void onStatusChanged(String provider, int status, Bundle extras) { }
@@ -260,10 +264,13 @@ public class MainActivity extends BridgeActivity {
             @Override public void onProviderDisabled(String provider) { }
         };
         locListener = lis;
-        for (String p : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
+        String[] provs = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                ? new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.FUSED_PROVIDER}
+                : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER};
+        for (String p : provs) {
             try {
                 if (!lm.isProviderEnabled(p)) continue;
-                long minMs = LocationManager.GPS_PROVIDER.equals(p) ? 1000L : 2000L;
+                long minMs = LocationManager.NETWORK_PROVIDER.equals(p) ? 2000L : 1000L;
                 lm.requestLocationUpdates(p, minMs, 0f, lis, Looper.getMainLooper());
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     lm.getCurrentLocation(p, null, getMainExecutor(), l -> { if (isFreshLocation(l)) sendLoc(l, null); });
@@ -271,7 +278,7 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception ignored) { }
         }
         if (locHandler == null) locHandler = new android.os.Handler(Looper.getMainLooper());
-        locHandler.postDelayed(this::stopNativeLocation, 25000L);
+        locHandler.postDelayed(this::stopNativeLocation, LOC_LISTEN_MS);
     }
 
     private void sendLoc(final Location l, final String err) {
@@ -810,6 +817,12 @@ public class MainActivity extends BridgeActivity {
             }
             runOnUiThread(MainActivity.this::requestNativeLocation);
             return true;
+        }
+
+        // 网页侧本轮定位结束（精点已落地 / 精化窗口到期）：立刻停掉原生连续监听，省电
+        @JavascriptInterface
+        public void stopLocation() {
+            runOnUiThread(MainActivity.this::stopNativeLocation);
         }
     }
 

@@ -1,7 +1,7 @@
 {
-  "versionCode": 53,
-  "versionName": "1.9.26",
-  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.26_debug.apk?sharecode=QZM4JCRY6A",
-  "notes": "工程卡片水印改用新版官方联通 LOGO 素材并放大显示，红结与「中国联通 / China unicom」字样更清晰",
-  "size": 4665913
+  "versionCode": 54,
+  "versionName": "1.9.27",
+  "apkUrl": "https://watermark-cam-update.app.workbuddy.host/%E6%B0%B4%E5%8D%B0%E7%9B%B8%E6%9C%BA_v1.9.27_debug.apk?sharecode=QZM4JCRY6A",
+  "notes": "定位优化：地点优先显示小区名（住宅区优先于更近的商铺、网页版多候选选小区、去掉重复省市区前缀）；连收两帧吻合点 1.4 秒提前落地；回前台/按快门前 90 秒自动静默校准，地点变了自动更新；原生融合定位 + 精点立即收工省电",
+  "size": 4668635
 }

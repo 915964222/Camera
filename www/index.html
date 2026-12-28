@@ -6186,12 +6186,14 @@
   // 取点与落地策略（__zw.geoConfig 可在测试里临时调整时间参数）：
   //  - 超过 30 秒的缓存点不用于落地（旧点可能已经在几条街外），仅在完全没新点时兜底
   //  - 精度 ≤8 米：0.25 秒稳定确认后落地；≤20 米：0.7 秒确认，期间来了更准的点就替换
-  //  - 4.5 秒内拿到 ≤50 米、9 秒内拿到 ≤150 米落地；15 秒硬超时用当前最优点
+  //  - 20~50 米档 4.5 秒、150 米档 9 秒落地；15 秒硬超时用当前最优点落地
+  //  - 20~50 米档若连收两帧相互吻合的点，提前到 1.4 秒落地（pairMs），不必干等 4.5 秒
   //  - 落地后若精度仍 >20 米，保持监听最多 45 秒：拿到明显更准的点自动更新坐标与地址
   //  - 同精度档的相近点做加权融合，单点 GPS 抖动 10~30 米的随机偏移会被平滑掉
   const GEO_CFG = {
     staleMs: 30000, instantAcc: 8, confirmAcc: 20, goodAcc: 50, midAcc: 150,
     instantMs: 250, confirmMs: 700, softMs: 4500, midMs: 9000, hardMs: 15000,
+    pairMs: 1400,
     refineMs: 45000, fineAcc: 20, fuseSpanMs: 10000, maxRefineUpdates: 3
   };
   function isValidCoord(lat, lon) {
@@ -6268,7 +6270,7 @@
 
     let best = null, bestAcc = 9999, fallback = null, samples = [];
     let settled = false, failed = false;
-    let settleAt = 0;
+    let settleAt = 0, pairReadyAt = 0;
     let curAcc = 9999, refinePending = null, refineCount = 0;
 
     const cur = () => seq === geoSeq;
@@ -6285,6 +6287,8 @@
         geoRefineUntil = 0;
         window.__nativeLoc = null;              // 停止接收原生后续回调
         window.__nativeLocFail = null;
+        // 本轮结束让原生也立刻停掉连续监听（精点已落地时不必再耗电到 45 秒超时）
+        try { if (window.NativeSaver && window.NativeSaver.stopLocation) window.NativeSaver.stopLocation(); } catch (e) { }
       }
     };
 
@@ -6353,16 +6357,19 @@
       } else {
         finishAll();
       }
-      applyPosition(p, { refine: isRefine, oldAcc: isRefine ? prevAcc : 0 });
+      applyPosition(p, { refine: isRefine, oldAcc: isRefine ? prevAcc : 0, silent: isRefine ? false : !!silent });
     };
 
-    // 安排落地：按当前最优点所在档位等待；更优点到达可让落地提前
+    // 安排落地：按当前最优点所在档位等待；更优点到达可让落地提前；
+    // 20~50 米档连收两帧吻合点（pairReadyAt）时提前到 pairMs 落地
+    const pairActive = () => pairReadyAt > 0 && bestAcc > cfg.confirmAcc && bestAcc <= cfg.goodAcc;
     const scheduleSettle = (forceRe) => {
       if (!alive() || !best) return;
       const now = Date.now();
       const tA = tierAt(bestAcc);
       if (!isFinite(tA)) return;
-      const target = Math.max(roundAt + tA, now + (bestAcc <= cfg.instantAcc ? cfg.instantMs : cfg.confirmMs));
+      let target = Math.max(roundAt + tA, now + (bestAcc <= cfg.instantAcc ? cfg.instantMs : cfg.confirmMs));
+      if (pairActive() && pairReadyAt < target) target = Math.max(now, pairReadyAt);
       if (geoConfirmTimer !== null) {
         if (!forceRe && target >= settleAt) return;   // 已有更早的安排，不推迟
         clearTimeout(geoConfirmTimer);
@@ -6371,7 +6378,8 @@
       geoConfirmTimer = setTimeout(() => {
         geoConfirmTimer = null;
         if (!alive() || !best) return;
-        if (Date.now() + 5 >= Math.max(roundAt + tierAt(bestAcc), roundAt + (bestAcc <= cfg.instantAcc ? cfg.instantMs : cfg.confirmMs))) {
+        const due = Math.max(roundAt + tierAt(bestAcc), roundAt + (bestAcc <= cfg.instantAcc ? cfg.instantMs : cfg.confirmMs));
+        if (Date.now() + 5 >= due || (pairActive() && Date.now() + 5 >= pairReadyAt)) {
           doSettle(best, false);
         } else {
           scheduleSettle(true);     // 还没到新档位对应时间：按更优点重新排队
@@ -6401,8 +6409,22 @@
       }
       samples.push({ coords: pt.coords, at: Date.now() });
       if (samples.length > 12) samples.shift();
-      if (acc >= bestAcc) return;
-      best = pt; bestAcc = acc;
+      if (acc < bestAcc) { best = pt; bestAcc = acc; }
+      // 20~50 米档连收两帧相互吻合的点（相距 ≤ max(12, 精度) 米）：提前到 pairMs 落地；
+      // 单帧仍等 softMs，避免被孤立跳点带走
+      pairReadyAt = 0;
+      if (best && bestAcc > cfg.confirmAcc && bestAcc <= cfg.goodAcc) {
+        const now = Date.now();
+        const gcjB = wgs2gcj(best.coords.latitude, best.coords.longitude);
+        let agree = 0;
+        for (const s of samples) {
+          if (now - s.at > cfg.fuseSpanMs) continue;
+          if (pointAcc(s.coords) > bestAcc * 1.6 + 8) continue;
+          const g = wgs2gcj(s.coords.latitude, s.coords.longitude);
+          if (distM(gcjB, g) <= Math.max(12, bestAcc)) agree++;
+        }
+        if (agree >= 2) pairReadyAt = Math.max(roundAt + cfg.pairMs, now + cfg.confirmMs);
+      }
       scheduleSettle(false);
     };
 
@@ -6509,15 +6531,17 @@
 
   async function applyPosition(pos, opts) {
     const refine = !!(opts && opts.refine);       // 粗点落地后的精化更新
+    const silent = !!(opts && opts.silent);       // 后台自动校准：不弹「定位成功」等打扰提示
     const oldAcc = (opts && opts.oldAcc) || 0;
     const c = pos.coords || {};
     const lat = c.latitude, lon = c.longitude;
     if (!isValidCoord(lat, lon)) {
       $('geoText').textContent = '获取定位';
-      if (!refine) toast('定位数据异常，请重试');
+      if (!refine && !silent) toast('定位数据异常，请重试');
       return;
     }
     const wasManual = geoManual;
+    const prevPlaceName = place;
     if (!refine) { geoRetryCount = 0; geoManual = false; }
     geoLastOkAt = Date.now();
     const accNum = pointAcc(c);
@@ -6541,9 +6565,10 @@
     const accBetter = !!(oldAcc && geoAcc && geoAcc < oldAcc * .7);
     if (refine && moved < 8 && !accBetter) return;
 
-    // 提示只在首轮；粗定位如实提示并引导开启系统「精确位置」（Android 12+ 只给大致位置会偏几公里）
+    // 提示只在首轮；粗定位如实提示并引导开启系统「精确位置」（Android 12+ 只给大致位置会偏几公里）；
+    // 后台自动校准（silent）不弹提示，只有地点真的变了才轻提示一句
     let warned = false;
-    if (!refine) {
+    if (!refine && !silent) {
       if (geoAcc > 500) {
         warned = true;
         toast('当前是粗略定位 ' + fmtAcc(geoAcc) + '，请到系统设置把位置权限改为「精确位置」，或到开阔处重新定位', 4500);
@@ -6554,7 +6579,7 @@
         warned = true;
         toast('定位精度 ' + fmtAcc(geoAcc) + '，正在细化位置…', 2200);
       }
-    } else if (oldAcc > 80 && geoAcc && geoAcc <= 30) {
+    } else if (refine && !silent && oldAcc > 80 && geoAcc && geoAcc <= 30) {
       toast('已更新到更精准的位置 ' + fmtAcc(geoAcc), 1800);
     }
 
@@ -6587,8 +6612,11 @@
       if (elev) { elevation = elev; saveConfig(); }
     }
     refreshSheetValues();
-    if (!refine && !warned && weather) {
+    if (!refine && !warned && weather && !silent) {
       toast('定位成功 · ' + (place.length > 12 ? place.slice(0, 12) + '…' : place), 2200);
+    } else if (silent && !refine && place !== prevPlaceName && place && place !== '未识别地址') {
+      // 后台重新定位后地点真的换了（师傅走到另一个小区/楼栋）：轻提示一下，水印已跟着更新
+      toast('地点已更新：' + (place.length > 16 ? place.slice(0, 16) + '…' : place), 2200);
     }
   }
 
@@ -6673,14 +6701,44 @@
     if (d && head.indexOf(d) < 0) head += d;
     return head;
   }
-  function joinPlace(head, spot) {
+  // head：前半段「市+区」；spot：小区/地标；admins：可选省市区原文，用来剥掉 spot 里重复的行政前缀
+  // （高德网页版常返回「在莆田市荔城区天通泰家苑附近」，不剥会变成「莆田市荔城区 · 莆田市荔城区天通泰家苑」）
+  function joinPlace(head, spot, admins) {
     head = toSimp(String(head || '').trim());
     spot = toSimp(String(spot || '').trim())
-      .replace(/^(在|靠近)/, '')
-      .replace(/(附近|旁边)$/, '');
+      .replace(/^(在|位于|靠近)/, '')
+      .replace(/(附近|旁边)$/, '')
+      .trim();
+    const toks = [];
+    if (head) toks.push(head);
+    (Array.isArray(admins) ? admins : []).forEach(x => {
+      const t = toSimp(String(x || '').trim());
+      if (t && toks.indexOf(t) < 0) toks.push(t);
+    });
+    toks.sort((a, b) => b.length - a.length);     // 长的前缀先剥（市+区 → 市 → 省）
+    if (spot) {
+      for (let guard = 0; guard < 4; guard++) {
+        const t = toks.find(x => x && spot.indexOf(x) === 0 && spot.length - x.length >= 2);
+        if (!t) break;
+        spot = spot.slice(t.length).replace(/^[·\s,，\-—]+/, '').trim();
+      }
+    }
     if (spot && head && head.indexOf(spot) >= 0) spot = '';
     if (!head && !spot) return '';
     return (head + (spot ? ' · ' + spot : '')).slice(0, 120);
+  }
+
+  // 地点名「像不像小区/住宅」与「像不像地标」：高德 AOI 与网页版 pos 里都混着商铺和路口，
+  // 水印地点优先选住宅类（小区/花园/公寓…），其次才选广场/大厦这类地标，最后才退第一个候选
+  const SPOT_HOME_RE = /住宅|楼宇|商务|小区|花园|公寓|新村|家园|社区|别墅|山庄|园区|苑|府|庭|邸|湾|居|村/;
+  const SPOT_LAND_RE = /大厦|广场|公馆|国际|中心|大楼|商住|城|里/;
+  function looksCommunity(name, type) {
+    const s = String(name || '') + ' ' + String(type || '');
+    return SPOT_HOME_RE.test(s) || /住宅/.test(s);
+  }
+  function looksResidential(name, type) {
+    const s = String(name || '') + ' ' + String(type || '');
+    return SPOT_HOME_RE.test(s) || SPOT_LAND_RE.test(s);
   }
 
   // 高德地址组件 → 水印地点：「市+区 · 小区/楼宇/AOI」
@@ -6695,14 +6753,18 @@
     const head = placeHead(prov, city, dist);
 
     let spot = '';
-    // 1) 最近 AOI（小区/园区/写字楼），80 米内且名字别太长
-    const aois = Array.isArray(rg.aois) ? rg.aois.slice() : [];
+    // 1) 最近 AOI（小区/园区/写字楼），80 米内且名字别太长；住宅区/楼宇优先于商铺：
+    //    人在小区里时最近的 AOI 常是楼下便利店，直接取最近会把地点写成店铺名
     const adist = a => { const v = parseFloat(a && a.distance); return isFinite(v) && v >= 0 ? v : 1e9; };
-    aois.sort((a, b) => adist(a) - adist(b));
-    for (let i = 0; i < aois.length; i++) {
-      const nm = String((aois[i] && aois[i].name) || '').trim();
-      if (nm && nm.length <= 24 && adist(aois[i]) <= 80) { spot = nm; break; }
-    }
+    let bestScore = 1e9;
+    (Array.isArray(rg.aois) ? rg.aois : []).forEach(a => {
+      const nm = String((a && a.name) || '').trim();
+      const ds = adist(a);
+      if (!nm || nm.length > 24 || ds > 80) return;
+      // 住宅区/楼宇不加惩罚，地标 +20，商铺 +45：65 米的住宅区仍优先于 25 米的便利店
+      const score = ds + (looksCommunity(nm, a && a.type) ? 0 : (looksResidential(nm, a && a.type) ? 20 : 45));
+      if (score < bestScore) { bestScore = score; spot = nm; }
+    });
     // 2) 小区 / 楼栋
     if (!spot && nb) spot = nb;
     if (!spot && bd) spot = bd;
@@ -6719,7 +6781,7 @@
       if (fa && fa !== head) spot = fa;
     }
     if (!head && !spot) return '';
-    return joinPlace(head, spot);
+    return joinPlace(head, spot, [prov, city, dist]);
   }
 
   // 高德网页版逆地理（无需 Key）：www.amap.com/service/regeo?longitude=经度&latitude=纬度
@@ -6766,12 +6828,22 @@
   function pickAmapWebPlace(d) {
     if (!d) return '';
     const clean = v => toSimp(String(v == null ? '' : v).trim());
-    const head = placeHead(clean(d.province), clean(d.city), clean(d.district));
+    const prov = clean(d.province), city = clean(d.city), dist = clean(d.district);
+    const head = placeHead(prov, city, dist);
     let spot = '';
-    // 1) pos 里最近的「在X附近/旁边」「靠近X」通常是小区/楼宇/地标
-    const pos = String(d.pos || '');
-    const m = pos.match(/在([^,，;；]{1,20}?)(?:附近|旁边)/) || pos.match(/靠近([^,，;；]{1,20}?)(?:路口|附近|旁边)?/);
-    if (m && m[1]) spot = clean(m[1]);
+    // 1) pos 是一串候选，逗号隔开：「在X附近」「在X旁边」「靠近X路口」
+    //    例如「在国货精品购物广场附近, 在天通泰家苑附近, 靠近文献东路--县巷路口」：
+    //    之前只取第一个匹配，楼下便利店/广场常把小区名挤掉；现在先选像小区/楼宇/地标的，再退第一个
+    const segs = String(d.pos || '').split(/[,，;；]/).map(x => x.trim()).filter(Boolean);
+    const nears = [], approach = [];
+    segs.forEach(s => {
+      let m = s.match(/^(?:在|位于)([^,，;；]{1,24}?)(?:附近|旁边)$/);
+      if (m && m[1]) { nears.push(clean(m[1])); return; }
+      m = s.match(/^(?:靠近|在)([^,，;；]{1,24}?)(?:路口)?$/);
+      if (m && m[1]) approach.push(clean(m[1]));
+    });
+    const cands = nears.concat(approach).filter(x => x && x.length >= 2);
+    spot = cands.find(x => looksCommunity(x)) || cands.find(x => looksResidential(x)) || cands[0] || '';
     // 2) 没有地标就取 200 米内最近道路 + 门牌（0 米是合法最近距离，不能用 || 兜底）
     if (!spot) {
       const rdist = r => {
@@ -6788,7 +6860,7 @@
       }
     }
     if (!head && !spot) return '';
-    return joinPlace(head, spot);
+    return joinPlace(head, spot, [prov, city, dist]);
   }
 
   async function reverseGeocode(lat, lon) {
@@ -6858,13 +6930,13 @@
     if (!spot) spot = clean(a.neighbourhood || a.residential || a.quarter || '');
     if (!spot) spot = clean(a.building || a.amenity || a.office || a.shop || a.industrial || '');
     if (!spot) spot = clean(a.village || a.suburb || a.ward || '');
-    if (head || spot) return joinPlace(head, spot);
+    if (head || spot) return joinPlace(head, spot, [prov, city, dist]);
     // 没有结构化字段（如只给 display_name 的源）：按「省,市,区,详细」反转取市+区 · 地点
     const dn = j.display_name || j.addressName || '';
     if (dn) {
       const parts = String(dn).split(',').map(s => s.trim()).filter(s => s && !/^中国$/.test(s)).reverse();
       if (parts.length >= 4 && /(市|自治州|地区|盟)$/.test(parts[1])) {
-        return joinPlace(placeHead(parts[0], parts[1], parts[2]), parts.slice(3).join(''));
+        return joinPlace(placeHead(parts[0], parts[1], parts[2]), parts.slice(3).join(''), parts.slice(0, 3));
       }
       return toSimp(parts.join('').slice(0, 120));
     }
@@ -7692,6 +7764,7 @@
 
   function captureNow() {
     hideExitTip();   // 继续拍 = 不打算退出，提醒条顺手收掉，别挡水印
+    autoGeoRefresh(true);   // 距上次定位超过 90 秒：后台静默重新取点，不阻塞快门，下一张水印自动跟上新位置
     if (mode === 'video') {
       if (recorder && recorder.state === 'recording') stopRecord(); else startRecord();
       return;
@@ -9468,6 +9541,7 @@
     get amapLastErr() { return amapLastErr; },
     get geoReady() { return geoReady; },
     get geoAcc() { return geoAcc; },
+    get geoLastOkAt() { return geoLastOkAt; }, set geoLastOkAt(v) { geoLastOkAt = Number(v) || 0; },
     get geoRefining() { return geoBusy && geoRefineUntil > Date.now(); },
     geoConfig: GEO_CFG,
     get coord() { return coord; }, set coord(v) { coord = v; },
@@ -9493,7 +9567,7 @@
     get updateUrl() { return updateUrl; }, set updateUrl(v) { updateUrl = v; },
     get upSkipCode() { return upSkipCode; }, get upChecking() { return upChecking; },
     get upLastCheckAt() { return upLastCheckAt; },
-    autoCheckUpdate, saveUpSkip,
+    autoCheckUpdate, saveUpSkip, autoGeoRefresh,
     initCameraFocus, focusAt, tapToFocusPoint, handleViewfinderTap,
     get focusSupported() { return focusSupported; }, get focusLastAt() { return focusLastAt; },
     get focusFrames() { return window.__focusFrames || 0; },
@@ -9536,15 +9610,25 @@
     setMode, openVideo, startRecord, stopRecord, pickMime
   };
 
+  // 前台自动校准：距上次定位超过 90 秒（师傅走到别的楼栋/小区）就静默重新取点。
+  // 以前要 5 分钟才刷新，而且只靠回前台触发；现在回前台、按快门前各调一次，定位不再停在老地方。
+  // 正在定位时不重复发起；手填过地点时尊重手填不动；onShot=true 时若首次定位还没好也不和启动定位抢。
+  const GEO_AUTO_GAP = 90 * 1000;
+  function autoGeoRefresh(onShot) {
+    if (placeManual || geoBusy) return false;
+    if (onShot && !geoReady) return false;
+    const stale = !geoReady || !place || place === '未识别地址' || (Date.now() - geoLastOkAt > GEO_AUTO_GAP);
+    if (!stale) return false;
+    geo(false, true);
+    return true;
+  }
+
   // 回到前台（原生 onResume / 页面 visible）自动补定位/补地址，并顺带检查一次更新：
   // 应用常驻后台时不会重新加载页面，只有回前台检查才能及时收到新版本推送
   window.__zwResume = function () {
     if (document.visibilityState === 'hidden') return;
     autoCheckUpdate(false);
-    if (geoBusy) return;
-    if (!geoReady || !place || place === '未识别地址') { geo(false, true); return; }
-    if (placeManual) return;
-    if (Date.now() - geoLastOkAt > 5 * 60 * 1000) geo(false, true);
+    autoGeoRefresh(false);
   };
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') window.__zwResume();

@@ -233,7 +233,8 @@ window.__L = { mode: 'native', urls: [], web: '', rest: '', watchCb: null, clear
     const java = fs.readFileSync(path.resolve(__dirname, '../../android/app/src/main/java/com/zhuangwei/watermarkcam/MainActivity.java'), 'utf8');
     ok('原生定位过滤超过 30 秒的旧缓存', /LOC_FRESH_MS\s*=\s*30000/.test(java) && /age\s*<=\s*LOC_FRESH_MS/.test(java) && /isFreshLocation/.test(java));
     ok('原生定位把时间戳作为第 5 个参数传网页', /__nativeLoc\(" \+ l\.getLatitude\(\) \+ "," \+ l\.getLongitude\(\) \+ "," \+ acc \+ "," \+ hd \+ "," \+ l\.getTime\(\)/.test(java));
-    ok('原生连续监听 GPS/网络点并定时清理', /requestLocationUpdates/.test(java) && /removeUpdates/.test(java) && /25000L/.test(java));
+    ok('原生连续监听 GPS/网络点并定时清理', /requestLocationUpdates/.test(java) && /removeUpdates/.test(java) && /LOC_LISTEN_MS\s*=\s*45000L/.test(java));
+    ok('原生支持网页侧 stopLocation 提前收工', /public void stopLocation\(\)/.test(java) && /stopNativeLocation/.test(java));
   }
 
   ok('全程无页面异常', errors.length === 0, errors.join(' | '));
